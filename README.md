@@ -4,6 +4,14 @@
 
 适用于 Minecraft 基岩版 Windows x64 的原生客户端模组。提供房间交互、玩家界面与局内 HUD。玩家无需商业激活码。
 
+## 中文文档
+
+**[在线文档](https://owoser.github.io/BedrockOps/)** · [仓库内阅读](docs/README.md) · [版本与依赖](docs/compatibility.md) · [客户端安装](docs/client/install.md) · [客户端配置](docs/client/configuration.md) · [服务端安装](docs/server/install.md) · [服务端配置](docs/server/configuration.md) · [更新日志](docs/changelog.md)
+
+文档站采用 Docsify 4.13.1，静态资源与[第三方许可](docs/vendor/LICENSE)保存在仓库内。预览时在仓库根目录执行 `python -m http.server 18770 --bind 127.0.0.1 --directory docs`，然后打开 [本机文档站](http://127.0.0.1:18770/)。无需构建模组。
+
+正文直接编辑 `docs/` 下的 Markdown。新增页面时在 [侧栏](docs/_sidebar.md) 登记，并同步 `docs/assets/site.js` 的导航图标。更新版本时核对 [版本文件](version.json)、依赖范围和更新日志。服主指南只记录公开使用方式。
+
 ## 安装
 
 使用与房主完全相同的模组版本。当前开发基线为基岩版 1.26.60.05、LeviLamina 26.60.14 和 TaCZ-Bedrock 1.2.0-beta.3。请独立安装官方前置。正式发布后可从 Releases 获取客户端 .mcmod 文件，导入 LeviLauncher。仓库不包含 Minecraft 或 TaCZ 的运行程序和枪包。

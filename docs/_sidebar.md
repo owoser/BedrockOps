@@ -1,0 +1,16 @@
+- 入门
+  - [项目介绍](/)
+  - [版本与依赖](/compatibility.md)
+- 玩家指南
+  - [客户端安装](/client/install.md)
+  - [房间与对局](/client/play.md)
+  - [客户端配置](/client/configuration.md)
+- 服主指南
+  - [服务端安装](/server/install.md)
+  - [授权与迁移](/server/license.md)
+  - [服务端配置](/server/configuration.md)
+  - [地图与房间管理](/server/admin.md)
+- 更多
+  - [更新日志](/changelog.md)
+  - [常见问题](/faq.md)
+  - [反馈与许可](/about.md)

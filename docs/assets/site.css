@@ -1,0 +1,194 @@
+:root {
+  color-scheme: dark;
+  --bg: #0d1219;
+  --surface: #111821;
+  --raised: #17212c;
+  --line: #263341;
+  --text: #c2cdd9;
+  --strong: #f4f8fc;
+  --muted: #92a4b8;
+  --accent: #59e2dd;
+  --tint: #143136;
+  --top: 68px;
+  --rail: 254px;
+}
+:root.light {
+  color-scheme: light;
+  --bg: #fff;
+  --surface: #f6f8fa;
+  --raised: #edf2f6;
+  --line: #d5e0e8;
+  --text: #364556;
+  --strong: #142132;
+  --muted: #596c82;
+  --accent: #00746f;
+  --tint: #dff5f2;
+}
+* { box-sizing: border-box }
+html { scroll-padding-top: calc(var(--top) + 20px) }
+body {
+  background: var(--bg);
+  margin: 0;
+  color: var(--text);
+  font: 16px/1.85 "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}
+a { text-decoration: none; color: var(--accent) }
+a:hover { color: var(--strong) }
+button, input { font: inherit; color: inherit }
+button { cursor: pointer; background: none; border: none; padding: 0 }
+button:hover { color: var(--accent) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+svg { display: block; width: 20px; height: 20px; flex: none }
+.bar, .bar a, .tools, .sidebar-nav a, .routes a, .pager, h1 { display: flex; align-items: center }
+.bar {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--top);
+  z-index: 50;
+  justify-content: space-between;
+  padding: 0 3vw 0 26px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.brand { color: var(--strong); font-size: 20px; font-weight: 700; gap: 12px; letter-spacing: .04em }
+.brand img { width: 36px; height: 36px; border-radius: 8px }
+.brand span { font-size: 15px; font-weight: 500; color: var(--muted); border-left: 1px solid var(--line); line-height: 1.2; padding-left: 16px; margin-left: 4px }
+.tools { gap: 26px; font-size: 14px }
+.tools a { gap: 8px; color: var(--text) }
+.tools a:hover { color: var(--accent) }
+#theme { border-left: 1px solid var(--line); padding: 2px 0 2px 22px }
+#menu, .sidebar-toggle, .sidebar-mask, .app-nav, .app-name:empty { display: none }
+aside.sidebar {
+  position: fixed;
+  inset: var(--top) auto 0 0;
+  width: var(--rail);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  padding: 24px 18px 36px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  z-index: 30;
+}
+.sidebar .search { margin: 0 0 23px; border: 0; padding: 0 }
+.sidebar .input-wrap { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; align-items: center; padding: 0 9px }
+.sidebar .input-wrap:focus-within { border-color: var(--accent) }
+.sidebar .input-wrap::after { content: "/"; font: 13px monospace; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px }
+.sidebar .input-wrap:has(.show)::after, .sidebar .input-wrap:focus-within::after { display: none }
+.sidebar .search input[type=search] { height: 39px; font-size: 14px; padding-left: 4px; color: var(--text); background: none; box-shadow: none; min-width: 0; outline: none }
+.sidebar input::placeholder { color: var(--muted) }
+.sidebar .search .matching-post { border-color: var(--line); overflow-wrap: anywhere }
+.sidebar .search .matching-post a { color: var(--text); font-size: 14px }
+.sidebar .search .matching-post h2 { font-size: 15px; padding: 0; border: none }
+.sidebar .search .matching-post em { color: var(--accent) }
+.sidebar-nav ul { list-style: none; padding: 0; margin: 0 }
+.sidebar-nav > ul > li { margin: 0 0 21px; color: var(--muted); font-size: 13px; text-indent: 12px; font-weight: 600; letter-spacing: .06em }
+.sidebar-nav li p { margin: 0 }
+.sidebar-nav li ul { margin-top: 6px }
+.sidebar-nav a { gap: 11px; padding: 6px 12px; text-indent: 0; letter-spacing: 0; font-size: 15px; font-weight: 400; color: var(--text); border-radius: 6px }
+.sidebar-nav a svg { width: 17px; height: 17px; color: var(--muted) }
+.sidebar-nav a:hover { background: var(--raised) }
+.sidebar-nav .active > a { color: var(--accent); background: var(--tint); font-weight: 600 }
+.sidebar-nav .active > a svg { color: inherit }
+.content { margin-left: var(--rail); padding: calc(var(--top) + 36px) clamp(28px, 5vw, 84px) 64px }
+.markdown-section { max-width: 890px; margin: 0 auto; overflow-wrap: anywhere; min-width: 0 }
+.crumb { white-space: pre; color: var(--muted); font-size: 13px; margin-bottom: 12px }
+#outline { display: none }
+@media (min-width: 1300px) {
+  body:not(.home) .content { margin-right: 224px; padding-inline: 4vw }
+  #outline:not(:empty) { display: grid; gap: 13px; position: fixed; right: 24px; top: calc(var(--top) + 56px); width: 200px; border-left: 1px solid var(--line); padding: 0 20px; font-size: 14px; line-height: 1.55 }
+  #outline:not(:empty)::before { content: "本页目录"; font-weight: 600; color: var(--strong) }
+  #outline a { color: var(--muted); overflow-wrap: anywhere }
+  #outline a:hover { color: var(--accent) }
+}
+h1, h2, h3, strong, b { color: var(--strong) }
+h1, h2, h3 { line-height: 1.4; font-weight: 650 }
+h1 { font-size: 34px; margin: 0 0 20px; gap: 15px }
+h2 { font-size: 23px; margin: 40px 0 16px; padding-top: 26px; border-top: 1px solid var(--line) }
+.anchor { color: inherit }
+.anchor:hover { color: var(--accent) }
+.markdown-section p { margin: 14px 0 }
+.markdown-section ul, .markdown-section ol { padding-left: 1.5em }
+.markdown-section li { margin: 9px 0; padding-left: 4px }
+.markdown-section li::marker { color: var(--accent) }
+.markdown-section :is(p, li, td) a:hover { text-decoration: underline }
+blockquote { margin: 22px 0; padding: 1px 18px; border-left: 3px solid var(--accent); background: var(--tint); border-radius: 0 6px 6px 0 }
+table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-spacing: 0; border: 1px solid var(--line); border-radius: 8px; margin: 20px 0; font-size: 15px }
+td, th { padding: 10px 16px; text-align: left; vertical-align: top }
+td { border-top: 1px solid var(--line) }
+th { color: var(--strong); background: var(--raised); white-space: nowrap }
+td:first-child { color: var(--strong) }
+td code { white-space: nowrap }
+tr:nth-child(even) { background: var(--surface) }
+code { font: .91em/1.7 Consolas, monospace; background: var(--raised); color: var(--accent); padding: 2px 5px; border-radius: 4px }
+pre { position: relative; padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px }
+pre code { display: block; overflow-x: auto; color: var(--text); background: transparent; padding: 0 }
+.copy { position: absolute; right: 10px; top: 10px; font-size: 13px; padding: 3px 10px; background: var(--raised); border-radius: 5px }
+.token.property { color: var(--accent) }
+.token.boolean, .token.number { color: #d29947 }
+.pager { margin-top: 46px; padding-top: 20px; border-top: 1px solid var(--line); gap: 16px; font-size: 15px }
+.next { margin-left: auto; text-align: right }
+.home .markdown-section { max-width: 1020px }
+.banner { position: relative; overflow: hidden; border-radius: 12px; outline: 1px solid #ffffff20; outline-offset: -1px; margin-bottom: 27px }
+.banner img { display: block; width: 100%; aspect-ratio: 3.05; object-fit: cover; object-position: 50% 11% }
+.home h1 { margin-bottom: 8px; letter-spacing: .025em }
+.beta { color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 4px; padding: 4px 8px; font: bold 12px/1.15 Consolas, monospace; letter-spacing: .08em }
+.home h1 + p { margin: 0 0 24px; max-width: 55em }
+.routes { display: grid; grid-template-columns: 1fr 1fr; gap: 18px }
+.routes a { padding: 20px 22px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; gap: 17px }
+.routes a:hover { border-color: var(--accent); background: var(--raised) }
+.routes i:first-child { padding: 11px; background: var(--tint); border-radius: 9px; color: var(--accent) }
+.routes i:first-child svg { width: 24px; height: 24px }
+.routes i:last-child { margin-left: auto; color: var(--accent) }
+.routes b { font-size: 18px }
+.routes small { display: block; font-size: 14px; color: var(--muted) }
+.home h2 { margin-top: 30px; padding: 0; border: 0; font-size: 21px }
+.home .markdown-section ul { list-style: none; padding: 0 }
+.home .markdown-section li { border-bottom: 1px solid var(--line); padding: 11px 0; margin: 0; color: var(--muted); font-size: 15px }
+.home .markdown-section li a { margin-right: 8px; font-weight: 500 }
+@media (max-width: 1040px) {
+  :root { --rail: 219px }
+  .routes a { padding: 15px; gap: 12px }
+  .routes small { font-size: 13px }
+  .routes i:first-child { padding: 8px }
+}
+@media (max-width: 800px) {
+  :root { --top: 58px; --rail: min(300px, 86vw) }
+  #menu { display: block; padding: 8px; margin-left: -8px }
+  .bar { padding: 0 16px; gap: 12px }
+  .brand { margin-right: auto; font-size: 17px; gap: 8px }
+  .brand img { width: 28px; height: 28px }
+  .tools { gap: 16px }
+  #theme { padding: 2px 0; border: 0 }
+  .sidebar { display: none }
+  .drawer .sidebar { display: block }
+  .drawer .sidebar-mask { display: block; position: fixed; inset: var(--top) 0 0; background: #030810a6; z-index: 20 }
+  .drawer { overflow: hidden }
+  .content { margin: 0; padding: calc(var(--top) + 22px) 20px 48px }
+  h1 { font-size: 28px }
+  h2 { font-size: 21px }
+  td, th { padding: 8px 11px }
+  .banner img { aspect-ratio: 2.3 }
+  .banner { margin-bottom: 20px }
+}
+@media (max-width: 650px) {
+  .tools span, .tools > a:first-child { display: none }
+  .brand span { font-size: 13px; padding-left: 10px }
+  .routes { grid-template-columns: 1fr; gap: 12px }
+  .routes a { padding: 13px 16px }
+  .routes b { font-size: 16px }
+  .home .markdown-section li { font-size: 14px }
+  .home .markdown-section li a { margin-right: 0 }
+  body:not(.home) .markdown-section { font-size: 15px }
+  table, tbody, tr { display: block; width: 100% }
+  thead { display: none }
+  tr { padding: 10px 12px }
+  tr + tr { border-top: 1px solid var(--line) }
+  td { display: grid; grid-template-columns: 5.4em minmax(0, 1fr); gap: 8px; padding: 4px 0; border: 0; font-size: 14px }
+  td::before { content: attr(data-label); color: var(--muted) }
+  td code { white-space: normal }
+  td span { min-width: 0 }
+  .sidebar .input-wrap::after { display: none }
+}
+@media (max-width: 365px) {
+  .brand span { display: none }
+}
