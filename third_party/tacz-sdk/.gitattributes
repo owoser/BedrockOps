@@ -1,0 +1,4 @@
+# Keep the official SDK text at LF and preserve import-library bytes.
+README.md text eol=lf
+include/** text eol=lf
+lib/** -text

@@ -1,0 +1,46 @@
+    // Owned by the player center, independent of the live room/HUD navigation.
+    enum class ReportPage { Career, History, Report, Ledger, Leaderboard };
+    enum class SettlementView { Hidden, Summary, Report, Skipped };
+    std::optional<ReportPage> reportsPage;
+    std::optional<ReportPage> reportsBack;
+    bool reportsAutoOpen = true;
+    bool reportsBoard = false;
+    std::string reportId, reportHistoryMode, reportHistoryResult, reportHistoryMap, reportLedgerMatch,
+        reportLedgerCurrency, reportLedgerDirection, reportLedgerMatchLabel, reportBoardMode, reportBoardMetric = "kills";
+    int reportHistoryPage = 1, reportLedgerPage = 1, reportHistoryPeriod = 0;
+    int reportLedgerListOffset = 0;
+    std::int64_t reportHistoryFrom = 0;
+    Json reportMaps = Json::array(), reportImmediate, reportLedgerDetail;
+    std::map<std::string, std::string, std::less<>> reportRequests;
+    std::string reportSendError;
+    std::uint64_t reportsEpoch = 0;
+    std::int64_t reportsSeenSettlement = 0;
+    std::string reportsSettlementRoom;
+    SettlementView reportsSettlementView = SettlementView::Hidden;
+
+    void resetReports();
+    void closeReports();
+    void openReports(ReportPage page);
+    void openReportsLedger(std::string_view currency);
+    void openMatchReport(std::string matchId);
+    void openLastMatchReport();
+    [[nodiscard]] bool hasLastMatchReport() const;
+    void requestReportsOverview();
+    void requestReportsPage();
+    void requestReports(std::string_view kind, Json filters = Json::object());
+    [[nodiscard]] Json const& reportsOverview(ClientSnapshot const& s) const;
+    [[nodiscard]] Json const& reportsAnswer(ClientSnapshot const& s, std::string_view kind) const;
+    void syncReports(ClientSnapshot const& s);
+    [[nodiscard]] bool settlementVisible() const;
+    bool dismissSettlement();
+    void drawReports(UiRenderer& r, Rect a, ClientSnapshot const& s);
+    void drawSettlement(UiRenderer& r, ClientSnapshot const& s);
+    void drawMatchReport(UiRenderer& r, Rect a, Json const& data, bool live);
+    void drawCareerReport(UiRenderer& r, Rect a, Json const& data);
+    void drawHistoryReport(UiRenderer& r, Rect a, Json const& data);
+    [[nodiscard]] bool reportLedgerDetailIsPurchase() const;
+    void openLedgerDetail(Json detail);
+    void closeLedgerDetail();
+    void drawLedgerDetail(UiRenderer& r, Rect a);
+    void drawLedgerReport(UiRenderer& r, Rect a, Json const& data);
+    void drawLeaderboardReport(UiRenderer& r, Rect a, Json const& data);

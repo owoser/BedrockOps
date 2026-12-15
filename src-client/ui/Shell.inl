@@ -1,0 +1,558 @@
+// Native shell implementation; included by ClientUiHost.cpp after the view fragments.
+namespace {
+constexpr Color ShellHead{16.f / 255, 24.f / 255, 32.f / 255};
+constexpr Color ShellRail{13.f / 255, 24.f / 255, 32.f / 255};
+constexpr Color ShellSelected{22.f / 255, 53.f / 255, 62.f / 255};
+constexpr Color ShellDim{.33f, .50f, .58f};
+constexpr float ShellTop = 33.f;
+
+int coverCacheBudget(Json const& prefs) {
+    using namespace bedrockops::covers;
+    auto const& value = field(prefs, "coverCacheMiB");
+    if (auto const* n = value.get_ptr<Json::number_unsigned_t const*>())
+        return static_cast<int>(std::clamp<Json::number_unsigned_t>(*n, kMinDiskBudgetMiB, kMaxDiskBudgetMiB));
+    if (auto const* n = value.get_ptr<Json::number_integer_t const*>())
+        return static_cast<int>(std::clamp<Json::number_integer_t>(*n, kMinDiskBudgetMiB, kMaxDiskBudgetMiB));
+    return kDefaultDiskBudgetMiB;
+}
+
+std::string shellNumber(Json const& value, std::string_view key) {
+    auto const n = integer<std::int64_t>(value, key, -1);
+    return n < 0 ? "—" : std::to_string(n);
+}
+std::string_view shellResult(std::string_view result) {
+    if (result == "win") return "胜利";
+    if (result == "loss") return "战败";
+    if (result == "draw") return "平局";
+    if (result == "aborted") return "中止";
+    return "未判定";
+}
+Color shellResultColor(std::string_view result) {
+    if (result == "win") return Cyan;
+    if (result == "loss") return Red;
+    if (result == "draw") return Amber;
+    return Muted;
+}
+// A presentation-only BO avatar; it is not a skin or an identity source.
+void shellAvatar(UiRenderer& r, Rect b) {
+    constexpr Color metal{.28f, .42f, .48f}, edge{.18f, .30f, .36f};
+    r.drawCard(b);
+    auto const scale = std::min(b.w, b.h) / 9.f;
+    auto const x = b.x + (b.w - 9.f * scale) * .5f, y = b.y + (b.h - 9.f * scale) * .5f;
+    auto const pixel = [&](float left, float top, float w, float h, Color tint) {
+        r.fill({x + left * scale, y + top * scale, w * scale, h * scale}, tint);
+    };
+    pixel(2, 1, 5, 1, metal); pixel(1, 2, 7, 1, metal);
+    pixel(1, 3, 7, 1, edge); pixel(1, 4, 7, 3, Back);
+    pixel(1, 4, 1, 3, edge); pixel(7, 4, 1, 3, edge);
+    pixel(2, 4, 2, 1, Cyan); pixel(5, 4, 2, 1, Cyan);
+    pixel(2, 7, 5, 1, metal); pixel(3, 6, 3, 1, edge);
+}
+std::string shellRatio(Json const& source, std::string_view key, bool percent = false) {
+    auto const value = real(source, key, -1.f);
+    if (value < 0) return "—";
+    return percent ? std::format("{:.1f}%", value * 100.f) : std::format("{:.2f}", value);
+}
+} // namespace
+
+void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
+    preferencesPath = modDir / "config" / "client-ui.json";
+    prefs = HudPreferences{};
+    hudScale = 1.f;
+    hudPreview = true;
+    reportsAutoOpen = true;
+    setCoverPreferences({});
+    coverPrivacyNoticeShown = false;
+    coverCacheMiB = bedrockops::covers::kDefaultDiskBudgetMiB;
+    auto ec = std::error_code{};
+    auto const type = std::filesystem::symlink_status(preferencesPath, ec).type();
+    if (type == std::filesystem::file_type::not_found &&
+        (!ec || ec == std::errc::no_such_file_or_directory)) return;
+    // Only an actually absent file gets the fresh default. Unreadable or unknown settings fail closed.
+    setCoverPreferences(invalidCoverPreferences);
+    if (ec || type != std::filesystem::file_type::regular) return;
+    auto const bytes = std::filesystem::file_size(preferencesPath, ec);
+    if (ec || bytes > 4096) return;
+    std::ifstream file(preferencesPath, std::ios::binary);
+    if (!file) return;
+    std::array<char, 4097> buffer{};
+    file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    auto const size = file.gcount();
+    if (file.bad() || size <= 0 || size >= static_cast<std::streamsize>(buffer.size())) return;
+    bool unrecognized = false;
+    std::set<std::string> keys;
+    auto const value = Json::parse(buffer.begin(), buffer.begin() + size,
+        [&](int depth, Json::parse_event_t event, Json& item) {
+            if (depth == 1 && event == Json::parse_event_t::key && !keys.insert(item.get<std::string>()).second)
+                unrecognized = true;
+            if (depth > 0 && (event == Json::parse_event_t::object_start || event == Json::parse_event_t::array_start))
+                unrecognized = true;
+            return depth <= 2;
+        }, false);
+    auto const version = field(value, "schemaVersion");
+    if (unrecognized || !version.is_number_integer() || version != 1) return;
+    prefs.showPing = boolean(value, "showPing", true);
+    prefs.pingRight = boolean(value, "pingRight");
+    prefs.overlayWithModal = boolean(value, "overlayWithModal");
+    hudScale = std::clamp(real(value, "hudScale", 1.f), .65f, 1.30f);
+    hudPreview = boolean(value, "hudPreview", true);
+    reportsAutoOpen = boolean(value, "autoOpenSettlement", true);
+    setCoverPreferences(readCoverPreferences(value));
+    coverCacheMiB = coverCacheBudget(value);
+}
+
+void ClientUiHost::Impl::storePreferences() {
+    if (preferencesPath.empty()) return;
+    auto const writePreferences = [&] {
+        std::error_code ec;
+        std::filesystem::create_directories(preferencesPath.parent_path(), ec);
+        if (ec) return false;
+        auto temp = preferencesPath;
+        temp += L".tmp";
+        {
+            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+            if (!out) return false;
+            out << Json{{"schemaVersion", 1}, {"showPing", prefs.showPing}, {"pingRight", prefs.pingRight},
+                        {"overlayWithModal", prefs.overlayWithModal}, {"hudScale", hudScale},
+                        {"hudPreview", hudPreview}, {"autoOpenSettlement", reportsAutoOpen},
+                         {"remoteCoversDecided", remoteCoversDecided}, {"remoteCoversAllowed", remoteCoversAllowed},
+                         {"httpCoversAllowed", httpCoversAllowed}, {"coverPrivacyInvalid", coverPrivacyInvalid},
+                          {"coverCacheMiB", coverCacheMiB}}.dump(2) << '\n';
+            out.close();
+            if (!out) return false;
+        }
+        return MoveFileExW(temp.c_str(), preferencesPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    };
+    if (writePreferences()) notify("设置已保存 · 仅此客户端");
+    else notify("设置未能写入磁盘 · 本次会话仍生效");
+}
+
+Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool inMatch, bool deployLocked) {
+    auto const waitingScreen = screen == Screen::WaitingHub;
+    bool const rootNavigation = !inMatch && !deployLocked && !hasRoomMembership(s) &&
+                                screen != Screen::LeaveConfirm && !waitingScreen;
+    bool const narrow = r.width < 570.f || r.width / r.height <= 1.42f;
+    bool const waitingBack = screen == Screen::HostConsole || (screen == Screen::Gunsmith && !waitingRoomId.empty());
+    bool const canClose = !(deployLocked && waitingScreen);
+    float const rail = !rootNavigation ? 0.f : narrow ? 33.f : std::clamp(r.width * .157f, 98.f, 138.f);
+    r.fill({0, 0, r.width, r.height}, Back);
+    r.fill({0, 0, r.width, ShellTop}, ShellHead);
+    r.fill({0, ShellTop - 1, r.width, 1}, Line);
+    r.artwork({7, 3, 31, 27}, "bo_mark.png");
+    r.text({43, 2, 103, 29}, "基岩行动", White, 1.26f);
+
+    auto right = r.width - 6.f;
+    if (canClose) {
+        Rect b{right - 25, 6, 25, 21};
+        button(r, b, "×", [this] { closeModal(); }, true, Muted);
+        r.offerTooltip(b, "关闭 · ESC");
+        right -= 31;
+    }
+    if (waitingBack) {
+        button(r, {right - 68, 6, 68, 21}, deployLocked ? "返回部署" : "返回等待区",
+               [this] { setScreen(Screen::WaitingHub, false); });
+        right -= 74;
+    }
+    if (rootNavigation) {
+        Rect settings{right - 23, 6, 23, 21};
+        button(settings, [this] { dismissDialog(); dialog = Dialog::Preferences; }, true, [&] {
+            r.drawCard(settings, settings.contains(r.mouse));
+            r.icon(settings.inset(4), "ui_settings.png", White, "·", true);
+            r.offerTooltip(settings, "客户端设置");
+        });
+        right -= 29;
+        // Both wallets are actionable. Hide the optional latency readout before squeezing either at narrow widths.
+        if (r.width >= 398.f) {
+            auto const color = pingColor(s.pingMs);
+            r.icon({right - 64, 10, 13, 13}, pingIcon(s.pingMs), color, "|", true);
+            r.text({right - 48, 6, 48, 21}, s.pingMs >= 0 ? std::format("{} 毫秒", s.pingMs) : "—", color);
+            r.offerTooltip({right - 66, 6, 66, 21}, "网络延迟");
+            right -= 70;
+        }
+        auto const& balances = field(reportsOverview(s), "balances");
+        auto const& wallet = field(s.inventory, "wallet");
+        // Budget for the pair together at minimum width rather than filling one and dropping the second.
+        auto const walletWidth = std::clamp((right - 151.f - 4.f) * .5f, 42.f, 102.f);
+        for (auto const key : {std::string_view{"arena_coins"}, std::string_view{"kill_points"}}) {
+            bool const coins = key == "arena_coins";
+            auto const camel = coins ? "arenaCoins" : "killPoints";
+            auto const tint = coins ? Cyan : Amber;
+            // Inventory refreshes after transactions; prefer that live balance to a cached overview.
+            auto const amount = integer<std::int64_t>(wallet, camel,
+                integer<std::int64_t>(balances, key, integer<std::int64_t>(balances, camel, -1)));
+            auto const value = amount < 0 ? std::string{"—"} : formatAmount(amount);
+            auto const w = walletWidth;
+            if (right - w < 150.9f) break;
+            Rect b{right - w, 6, w, 21};
+            button(b, [this, key] {
+                auto const latest = session.snapshot();
+                if (hasRoomMembership(*latest) || isInActiveMatch(*latest)) return;
+                if (screen != Screen::PlayerHub) setScreen(Screen::PlayerHub, false);
+                openReportsLedger(key);
+            }, true, [&] {
+                if (b.contains(r.mouse)) r.fill(b, ShellSelected);
+                r.icon({b.x + 3, b.y + 4, 13, 13}, currencyIcon(key), tint, "$", true);
+                r.money({b.x + 20, b.y, b.w - 23, b.h}, value, tint, 1.04f);
+                r.offerTooltip(b, std::string(currencyLabel(key)) + " · " + value + " · 查看收支流水");
+            });
+            right -= w + 4;
+        }
+    } else if (prefs.overlayWithModal && s.hudActive) {
+        // An opaque main screen would hide the gameplay HUD. Surface the live
+        // essentials in the header when opted in, leaving body and modal hitboxes intact.
+        auto const width = std::min(136.f, right - 151.f);
+        auto const statusW = std::min(width, 110.f * hudScale);
+        if (statusW >= 60) {
+            auto const label = inMatch ? (s.hud.mode == net::HudMode::FreeForAll
+                                          ? std::format("名次 #{}", shellNumber(s.hud.objective, "rank"))
+                                          : std::format("战局  {} : {}", s.hud.redScore, s.hud.blueScore))
+                                       : prefs.showPing && s.pingMs >= 0 ? std::format("延迟 {} 毫秒", s.pingMs)
+                                                                       : std::string("已连接");
+            auto const x = prefs.pingRight ? right - statusW : 151.f;
+            r.drawBadge({x, 7, statusW, 19}, label, Cyan);
+        }
+    }
+
+    std::string pageTitle = waitingScreen ? (deployLocked ? "重新部署" : roundDeployment(s) ? "下轮部署"
+                                             : showTeamPicker(s) ? "选择阵营" : "候场备战室") : title(screen);
+    if (screen == Screen::PlayerHub) {
+        if (!reportsPage) pageTitle = "行动总览";
+        else switch (*reportsPage) {
+        case ReportPage::Career: pageTitle = "生涯战绩"; break;
+        case ReportPage::History: pageTitle = "对局记录"; break;
+        case ReportPage::Report: pageTitle = "个人战报"; break;
+        case ReportPage::Ledger:
+            pageTitle = reportLedgerDetail.is_object()
+                            ? (reportLedgerDetailIsPurchase() ? "购买详情" : "交易详情") : "收支流水";
+            break;
+        case ReportPage::Leaderboard: pageTitle = "排行榜"; break;
+        }
+    }
+    auto const shellX = rail + 9.f;
+    auto const shellW = r.width - shellX - 9.f;
+    Rect const body{shellX, ShellTop + 32.f, shellW, r.height - ShellTop - 51.f};
+    if (rootNavigation) {
+        r.fill({0, ShellTop, rail, r.height - ShellTop}, ShellRail);
+        r.fill({rail - 1, ShellTop, 1, r.height - ShellTop}, Line);
+        auto const playerName = str(s.lobby, "playerName");
+        Rect const avatar{narrow ? 6.f : 10.f, ShellTop + 7.f, narrow ? 21.f : 25.f, 25};
+        shellAvatar(r, avatar);
+        r.offerTooltip(avatar, playerName.empty() ? "身份同步中" : playerName + " · 在线");
+        if (!narrow) {
+            r.text({avatar.x + avatar.w + 7, avatar.y, rail - avatar.x - avatar.w - 13, 13},
+                   playerName.empty() ? "身份同步中" : playerName, White, 1.06f);
+            auto const statusY = avatar.y + 14.f;
+            auto const statusH = std::min(20.f, std::max(15.f, r.textLineHeight()));
+            r.fill({avatar.x + avatar.w + 7, statusY + (statusH - 3.f) * .5f, 3, 3}, Cyan);
+            r.text({avatar.x + avatar.w + 13, statusY, rail - avatar.x - avatar.w - 20, statusH},
+                   "已连接", Muted);
+        }
+        auto const nav = [&](float y, std::string_view label, std::string_view glyph, bool selected, auto action,
+                             Color tint = Cyan) {
+            Rect const b{narrow ? 3.f : 6.f, y, rail - (narrow ? 7.f : 13.f), 22.f};
+            button(b, std::move(action), true, [&] {
+                auto const hot = b.contains(r.mouse);
+                if (selected || hot) r.fill(b, selected ? ShellSelected : Panel);
+                if (selected) r.fill({b.x, b.y, 1.5f, b.h}, tint);
+                r.icon({b.x + (narrow ? 5.f : 7.f), b.y + 4, 14, 14}, glyph, selected || hot ? tint : Muted, "+", true);
+                if (!narrow) {
+                    bool const arrow = selected && b.w >= 96.f;
+                    r.text({b.x + 26, b.y, b.w - (arrow ? 42.f : 30.f), b.h}, label,
+                           selected || tint.r > .9f ? tint : White, .94f);
+                    if (arrow) r.text({b.x + b.w - 14, b.y, 9, b.h}, "›", tint, .90f, Align::Right);
+                } else {
+                    r.offerTooltip(b, label);
+                }
+            });
+        };
+        float y = ShellTop + 42;
+        auto const go = [&](Screen next, std::string_view label, std::string_view icon) {
+            nav(y, label, icon, screen == next && !reportsPage, [this, next] {
+                if (!isInActiveMatch(*session.snapshot())) setScreen(next);
+            });
+            y += 24;
+        };
+        go(Screen::PlayerHub, "行动总览", "ui_dogtag.png");
+        go(Screen::RoomLobby, "房间大厅", "ui_match.png");
+        go(Screen::Gunsmith, "枪匠台", "ui_gunsmith.png");
+        go(Screen::ArmoryShop, title(Screen::ArmoryShop), "ui_shop_tag.png");
+        go(Screen::SupplyCenter, "物资中心", "ui_supply_crate.png");
+        r.fill({6, y + 1, rail - 13, 1}, Line);
+        y += 6;
+        auto const report = [&](ReportPage page, std::string_view label, std::string_view icon) {
+            nav(y, label, icon, screen == Screen::PlayerHub &&
+                (reportsPage == page || (page == ReportPage::History && reportsPage == ReportPage::Report)), [this, page] {
+                auto const latest = session.snapshot();
+                if (hasRoomMembership(*latest) || isInActiveMatch(*latest)) return;
+                if (screen != Screen::PlayerHub) setScreen(Screen::PlayerHub, false);
+                openReports(page);
+            });
+            y += 24;
+        };
+        report(ReportPage::Career, "生涯战绩", "hud_killstreak.png");
+        report(ReportPage::History, "对局记录", "mode_td.png");
+        report(ReportPage::Ledger, "收支流水", "currency_coin.png");
+        report(ReportPage::Leaderboard, "排行榜", "hud_leaderboard.png");
+        if (boolean(s.lobby, "isOp") || (screen == Screen::AdminPanel && boolean(s.admin, "isOp")))
+            nav(std::max(y + 5, r.height - 47), "管理员终端", "hud_spawn_shield.png", screen == Screen::AdminPanel,
+                [this] { if (!isInActiveMatch(*session.snapshot())) setScreen(Screen::AdminPanel); }, Amber);
+    }
+    float rightAction = shellX + shellW;
+    if (screen == Screen::RoomLobby && dialog == Dialog::None) {
+        constexpr float actionsWidth = 115.f;
+        drawRoomLobbyActions(r, {rightAction - actionsWidth, ShellTop + 6.f, actionsWidth, 21.f}, s);
+        rightAction -= actionsWidth + 5.f;
+        if (boolean(s.lobby, "isOp") && shellW >= 278.f) {
+            Rect const admin{rightAction - 68.f, ShellTop + 6.f, 68.f, 21.f};
+            button(r, admin, "管理封面", [this] {
+                auto const latest = session.snapshot();
+                if (boolean(latest->lobby, "isOp") && !hasRoomMembership(*latest) && !isInActiveMatch(*latest)) {
+                    setScreen(Screen::AdminPanel);
+                    adminTab = AdminTab::Templates;
+                    listOffset = 0;
+                }
+            }, true, Amber);
+            rightAction -= 73.f;
+        }
+    } else if (screen == Screen::PlayerHub && !reportsPage) {
+        bool const hasLast = hasLastMatchReport();
+        button(r, {rightAction - 94.f, ShellTop + 7.f, 94.f, 20.f}, "查看上局结算  ›",
+               [this] { openLastMatchReport(); }, hasLast);
+        rightAction -= 99.f;
+    }
+    r.fill({shellX, ShellTop + 9.f, 2.f, 17.f}, Cyan);
+    r.text({shellX + 9.f, ShellTop + 4.f, std::max(0.f, rightAction - shellX - 9.f), 25.f},
+           pageTitle, White, 1.32f);
+    return body;
+}
+
+void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& s) {
+    float const heroH = std::clamp(a.h * .49f, 114.f, a.h - 128.f);
+    Rect const hero{a.x, a.y, a.w, heroH};
+    r.drawPanel(hero);
+    if (!r.artwork(hero.inset(1), hero.w / hero.h > 2.7f ? "bo_hero_wide.png" : "bo_hero_compact.png", true)) {
+        r.fill(hero.inset(1), Panel);
+        r.fill({hero.x + hero.w * .56f, hero.y + 1, hero.w * .44f - 1, hero.h - 2}, Card);
+        r.artwork({hero.x + hero.w * .61f, hero.y + 10.f, hero.w * .33f, hero.h - 20}, "bo_mark.png");
+    }
+    for (auto y : {hero.y + 8, hero.y + hero.h - 9}) {
+        r.fill({hero.x + hero.w - 19, y, 10, 1}, Cyan);
+        r.fill({hero.x + hero.w - 10, y == hero.y + 8 ? y : y - 8, 1, 9}, Cyan);
+    }
+    auto const x = hero.x + std::clamp(hero.w * .034f, 10.f, 24.f);
+    auto const y = hero.y + std::clamp((hero.h - 112.f) * .5f, 4.f, 38.f);
+    auto const labelW = std::min(hero.w - 22, std::max(192.f, hero.w * .51f));
+    auto const& roomOverview = field(s.lobby, "roomOverview");
+    auto const openRooms = shellNumber(roomOverview, "openRooms");
+    r.text({x, y + 3, labelW, 42}, "准备出击", White, 2.08f);
+    r.text({x, y + 54, labelW, 19}, std::format("{} 个公开房间  ·  {} 玩家在线", openRooms,
+                                               shellNumber(roomOverview, "playersOnline")), White);
+    Rect const deploy{x, y + 78, 96, 27};
+    button(deploy, [this] { setScreen(Screen::RoomLobby); }, true, [&] {
+        auto const hot = deploy.contains(r.mouse);
+        auto const tint = hot ? Color{1.f, .85f, .56f} : Amber;
+        r.fill({deploy.x, deploy.y, deploy.w, deploy.h - 4}, tint);
+        r.fill({deploy.x, deploy.y + deploy.h - 4, deploy.w - 4, 4}, tint);
+        r.text(deploy, "进入大厅   ›", Back, 1.03f, Align::Center);
+    });
+    button(r, {deploy.x + deploy.w + 6, deploy.y, 70, deploy.h}, "房码加入", [this] {
+        setScreen(Screen::RoomLobby);
+        dialog = Dialog::JoinCode;
+        focusRoomCode = true;
+    });
+
+    auto const& overview = reportsOverview(s);
+    auto const& recent = list(overview, "recent");
+    auto const& career = field(overview, "career");
+    float const below = hero.y + hero.h + 8.f;
+    auto const belowH = a.y + a.h - below;
+    bool const compact = a.w < 390;
+    // On narrower viewports give names and covers room; the summary narrows first.
+    float const recentW = a.w * (compact ? .63f : .57f) - 4.f;
+    Rect const rec{a.x, below, recentW, belowH};
+    Rect const svc{rec.x + rec.w + 8.f, below, a.w - rec.w - 8.f, belowH};
+    const auto cap = [&](Rect b, std::string_view heading, std::string_view label, auto action) {
+        r.drawPanel(b, ShellDim);
+        r.fill({b.x + 1, b.y + 24, b.w - 2, 1}, Line);
+        r.text({b.x + 9, b.y + 1, b.w - (compact ? 59.f : 76.f), 23}, heading, White, 1.08f);
+        auto const w = compact ? 41.f : 62.f;
+        button(r, {b.x + b.w - w - 5, b.y + 3, w, 18}, label, action);
+    };
+    cap(rec, "最近对局", compact ? "全部" : "全部记录  ›", [this] { openReports(ReportPage::History); });
+    cap(svc, compact ? "生涯" : "生涯概览", compact ? "详情" : "详细战绩  ›", [this] { openReports(ReportPage::Career); });
+    if (!overview.is_object() || !boolean(overview, "ok", true)) {
+        bool const failed = overview.is_object() || !reportSendError.empty();
+        auto const error = str(overview, "error");
+        auto const state = !reportSendError.empty() ? reportSendError
+                         : !failed ? "正在同步个人战绩…"
+                         : error == "timeout" ? "个人数据请求超时" : "个人数据暂不可用";
+        r.text({rec.x + 8, rec.y + 30, rec.w - 16, 20}, state, failed ? Amber : Muted);
+        auto const tick = std::chrono::duration_cast<std::chrono::milliseconds>(ClientClock::now().time_since_epoch()).count() / 320;
+        if (!failed) {
+            for (int i = 0; i < 3; ++i) r.fill({rec.x + 8.f + 10.f * i, rec.y + 54, 7, 2}, i == tick % 3 ? Cyan : ShellDim);
+        }
+        button(r, {rec.x + 8, rec.y + 60, 52, 19}, "刷新", [this] { requestReportsOverview(); });
+    } else if (recent.empty()) {
+        r.text({rec.x + 8, rec.y + 31, rec.w - 16, 20}, "暂无对局记录", Muted);
+        r.text({rec.x + 8, rec.y + 51, rec.w - 16, 17}, "完成一场对局后在这里查看。", ShellDim);
+    }
+    if (overview.is_object() && boolean(overview, "ok", true)) {
+        auto const rowH = (rec.h - 25.f) / 3.f;
+        for (std::size_t i = 0; i < std::min<std::size_t>(recent.size(), 3); ++i) {
+            auto const& match = recent[i];
+            auto const matchKey = reportMatchId(match);
+            auto const result = str(match, "result");
+            auto const tint = shellResultColor(result);
+            Rect b{rec.x + 1, rec.y + 25.f + static_cast<float>(i) * rowH, rec.w - 2, rowH};
+            button(b, [this, matchKey] { openMatchReport(matchKey); }, !matchKey.empty(), [&] {
+                if (b.contains(r.mouse)) r.fill(b, ShellSelected);
+                r.fill({b.x, b.y + 5, 1.5f, b.h - 10}, tint);
+                if (i != 0) r.fill({b.x, b.y, b.w, 1}, Line);
+                auto const mode = str(match, "mode");
+                auto const thumbW = std::min(compact ? 28.f : 56.f, b.w * .17f);
+                auto const thumbH = std::min(b.h - 6.f, thumbW * .60f);
+                float const left = 11.f + thumbW;
+                drawMapCover(r, {b.x + 7.f, b.y + (b.h - thumbH) * .5f, thumbW, thumbH},
+                             field(match, "presentation"), CoverFit::Thumbnail, true);
+                auto const duration = integer(match, "durationSeconds", -1);
+                auto const place = integer(match, "place", -1);
+                auto const redScore = integer(match, "redScore", -1), blueScore = integer(match, "blueScore", -1);
+                auto const seconds = duration < 0 ? std::string{} : std::format(" · {:02}:{:02}", duration / 60, duration % 60);
+                auto const modeText = std::string(modeLabel(mode));
+                bool const showRewards = b.w >= 205.f;
+                auto const gains = b.x + b.w - (showRewards ? 62.f : 3.f);
+                auto const split = gains - (showRewards ? 53.f : 39.f);
+                auto const h = b.h * .5f;
+                auto const mapWidth = split - b.x - left - 3;
+                r.text({b.x + left, b.y + 1, mapWidth, h},
+                       str(match, "mapName", str(match, "map", "未知地图")), White, 1.02f);
+                r.text({b.x + left, b.y + h, mapWidth, h - 2}, modeText + (mapWidth >= 115.f ? seconds : ""), Muted,
+                       .88f);
+                r.text({split, b.y + 1, gains - split - 3, h}, shellResult(result), tint, .93f);
+                auto const points = mode == "ffa" && place > 0 ? std::format("#{}", place)
+                                  : mode != "ffa" && redScore >= 0 && blueScore >= 0 ? std::format("{}:{}", redScore, blueScore)
+                                  : std::format("{}/{}", shellNumber(match, "kills"), shellNumber(match, "deaths"));
+                r.text({split, b.y + h, gains - split - 3, h - 2}, points, White, .91f);
+                if (!showRewards) return; // The linked report still carries the full rewards breakdown.
+                auto const reason = str(match, "rewardReason");
+                bool const noRewards = reason == "private" || reason == "practice" || reason == "aborted" ||
+                                       field(match, "ranked") == false || field(match, "completed") == false;
+                if (noRewards) {
+                    Rect const badge{gains, b.y + 3, b.x + b.w - gains - 4, b.h - 6};
+                    r.text(badge, compact ? "无奖励" : "不计奖励", Muted, .90f, Align::Center);
+                    r.offerTooltip(badge, "练习、私密或中止的对局不计奖励");
+                } else {
+                    auto const& earnings = field(match, "earnings");
+                    auto const gain = [&](std::string_view key, std::string_view currency, float gy, Color gainTint) {
+                        auto const amount = integer<std::int64_t>(earnings, key, -1);
+                        auto const amountText = amount < 0 ? "—" : "+" + formatAmount(amount);
+                        r.icon({gains, gy + (h - 10) * .5f, 10, 10}, currencyIcon(currency), gainTint, "+", true);
+                        r.money({gains + 13, gy, b.x + b.w - gains - 16, h - 1}, amountText, gainTint, .89f);
+                    };
+                    gain("killPoints", "kill_points", b.y + 1, Amber);
+                    gain("arenaCoins", "arena_coins", b.y + h, Cyan);
+                }
+            });
+        }
+    }
+    float const metricsW = (svc.w - 16) / 3.f;
+    for (int i = 0; i < 3; ++i) {
+        constexpr std::array keys{"kd", "winRate", "headshotRate"};
+        constexpr std::array labels{"击杀/死亡", "胜率", "爆头率"};
+        auto const sx = svc.x + 8 + metricsW * i;
+        r.text({sx, svc.y + 30, metricsW - 2, 22}, shellRatio(career, keys[i], i != 0), White, compact ? 1.1f : 1.35f);
+        r.text({sx, svc.y + 53, metricsW - 2, 13}, labels[i], Muted, .89f);
+    }
+    auto const& trend = list(career, "trend");
+    auto const count = std::min<std::size_t>(trend.size(), 7);
+    auto const first = trend.size() - count;
+    r.fill({svc.x + 8, svc.y + 70, svc.w - 16, 1}, Line);
+    if (!count) {
+        r.text({svc.x + 8, svc.y + 73, svc.w - 16, 19}, "近况 · 暂无可展示的完整记录", Muted, .90f);
+    } else {
+        auto const yLabel = svc.y + 72.f;
+        auto const stride = (svc.w - 16.f) / static_cast<float>(count);
+        r.text({svc.x + 8, yLabel, svc.w - 16, 13}, std::format("最近 {} 场   →", count), Muted, .88f);
+        for (std::size_t i = 0; i < count; ++i) {
+            auto const& item = trend[first + i];
+            auto const result = item.is_string() ? item.get<std::string>() : str(item, "result");
+            auto const tint = shellResultColor(result);
+            Rect chip{svc.x + 8 + static_cast<float>(i) * stride, yLabel + 16, stride - 3, 17};
+            r.drawBadge(chip, result == "win" ? "胜" : result == "loss" ? "负" : result == "draw" ? "平" : "—", tint);
+            r.offerTooltip(chip, shellResult(result));
+        }
+    }
+    if (svc.h >= 134.f) {
+        auto const stats = std::format("击杀 {}  ·  死亡 {}  ·  助攻 {}", shellNumber(career, "kills"),
+                                       shellNumber(career, "deaths"), shellNumber(career, "assists"));
+        r.text({svc.x + 8, svc.y + svc.h - 22, svc.w - 16, 19}, stats, Muted, .90f);
+    }
+}
+
+void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
+    auto const w = std::min(r.width - 20, 388.f);
+    constexpr float h = 306.f;
+    auto const x = (r.width - w) * .5f, y = (r.height - h) * .5f;
+    r.drawPanel({x, y, w, h}, Cyan);
+    r.text({x + 10, y + 5, w - 20, 20}, "客户端设置", White, 1.18f);
+    auto const col = (w - 25.f) * .5f;
+    auto const toggle = [&](float off, float top, std::string_view name, bool on, auto change) {
+        button(r, {x + 10 + off, y + top, col, 21}, std::string(name) + (on ? "：开启" : "：关闭"),
+               [this, change] { change(); storePreferences(); }, true, on ? Cyan : Muted);
+    };
+    toggle(0, 30, "网络延迟", prefs.showPing, [this] { prefs.showPing = !prefs.showPing; });
+    button(r, {x + 15 + col, y + 30, col, 21}, prefs.pingRight ? "延迟位置：右上" : "延迟位置：左上",
+           [this] { prefs.pingRight = !prefs.pingRight; storePreferences(); });
+    toggle(0, 56, "结算自动展开", reportsAutoOpen, [this] { reportsAutoOpen = !reportsAutoOpen; });
+    toggle(col + 5, 56, "界面显示战况", prefs.overlayWithModal, [this] { prefs.overlayWithModal = !prefs.overlayWithModal; });
+    toggle(0, 82, "布局预览", hudPreview, [this] { hudPreview = !hudPreview; });
+    auto const right = x + 15 + col;
+    r.fill({right, y + 82, col, 21}, Back);
+    const auto tune = [this](float dx) { hudScale = std::clamp(hudScale + dx, .65f, 1.30f); storePreferences(); };
+    button(r, {right, y + 82, 21, 21}, "−", [tune] { tune(-.05f); }, hudScale > .651f);
+    r.text({right + 24, y + 82, col - 48, 21}, std::format("缩放 {}%", std::lround(hudScale * 100.f)), White, .92f, Align::Center);
+    button(r, {right + col - 21, y + 82, 21, 21}, "+", [tune] { tune(.05f); }, hudScale < 1.299f);
+    Rect preview{x + 10, y + 111, w - 20, 64};
+    r.drawCard(preview);
+    r.text({preview.x + 5, preview.y + preview.h - 15, preview.w - 10, 14},
+           hudPreview ? "布局预览 · 不代表当前比赛或网络数据" : "布局预览已关闭", Muted, .88f, Align::Center);
+    if (hudPreview) {
+        auto const ew = 100.f * hudScale, eh = 23.f * hudScale;
+        Rect sample{preview.x + (preview.w - ew) * .5f, preview.y + 6, ew, eh};
+        r.drawPanel(sample);
+        r.icon({sample.x + 4, sample.y + 2, eh - 4, eh - 4}, "team_red_crest.png", Red, "R", true);
+        r.icon({sample.x + sample.w - eh, sample.y + 2, eh - 4, eh - 4}, "team_blue_crest.png", Blue, "B", true);
+        r.text(sample, "— : —", White, hudScale, Align::Center);
+        if (prefs.showPing) {
+            auto const px = prefs.pingRight ? preview.x + preview.w - 47.f : preview.x + 5.f;
+            r.drawBadge({px, preview.y + 7, 42, 15}, "延迟", Green);
+        }
+    }
+    r.fill({x + 10, y + 182, w - 20, 1}, Line);
+    r.text({x + 10, y + 186, w - 20, 16}, "地图封面与隐私", White, 1.01f);
+    button(r, {x + 10, y + 206, col, 21}, remoteCoversAllowed ? "加载外链：开启" : "加载外链：关闭", [this] {
+        if (remoteCoversAllowed) allowRemoteCovers(false);
+        else openCoverConsent();
+    }, true, remoteCoversAllowed ? Cyan : Muted);
+    button(r, {right, y + 206, col, 21}, httpCoversAllowed ? "明文 HTTP：开启" : "明文 HTTP：关闭", [this] {
+        httpCoversAllowed = !httpCoversAllowed;
+        remoteCoversDecided = true;
+        coverPrivacyInvalid = false;
+        applyCoverPreferences();
+        storePreferences();
+    }, remoteCoversAllowed, httpCoversAllowed ? Amber : Muted);
+    r.text({x + 10, y + 228, w - 20, 15}, "HTTPS 默认开启。客户端直连图床，图床可见你的 IP。", Muted, .88f);
+    r.text({x + 10, y + 243, w - 20, 15}, "可关闭外链，不影响本地封面；明文 HTTP 可能被篡改。", Muted, .88f);
+    if (coverPrivacyInvalid)
+        r.text({x + 11, y + 259, w - 22, 15}, "未能识别封面隐私设置，已关闭外链；请重新选择。", Amber, .88f);
+    button(r, {x + 10, y + 278, col, 21}, "恢复默认", [this] {
+        prefs = HudPreferences{};
+        hudScale = 1.f;
+        hudPreview = reportsAutoOpen = true;
+        setCoverPreferences({});
+        coverCacheMiB = bedrockops::covers::kDefaultDiskBudgetMiB; // The next enable applies the saved budget.
+        applyCoverPreferences();
+        storePreferences();
+    });
+    button(r, {right, y + 278, col, 21}, "完成", [this] { dismissDialog(); });
+}

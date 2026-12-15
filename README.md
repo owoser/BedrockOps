@@ -1,0 +1,27 @@
+# 基岩行动 · Bedrock Ops 客户端
+
+![Bedrock Ops](assets/banner.jpg)
+
+适用于 Minecraft 基岩版 Windows x64 的原生客户端模组。提供房间交互、玩家界面与局内 HUD。玩家无需商业激活码。
+
+## 安装
+
+使用与房主完全相同的模组版本。当前开发基线为基岩版 1.26.60.05、LeviLamina 26.60.14 和 TaCZ-Bedrock 1.2.0-beta.3。请独立安装官方前置。正式发布后可从 Releases 获取客户端 .mcmod 文件，导入 LeviLauncher。仓库不包含 Minecraft 或 TaCZ 的运行程序和枪包。
+
+## 从源码构建
+
+准备 Windows x64、Visual Studio C++ 工具链、clang-cl、xmake、PowerShell 7 和 Python 3.11+。在本目录运行以下命令。
+
+```powershell
+xmake f -y -m release
+xmake build -y
+pwsh -NoProfile -File scripts/build-release.ps1 -PackageOnly
+```
+
+输出在 dist 目录。工程固定构建客户端，src-common 保存与同版本服务端配套的协议和公共类型。协议变更需双端回归。
+
+## 许可范围
+
+[MIT](LICENSE) 适用于 OWOSER 拥有完整授权的自研源代码和构建脚本。第三方 SDK、依赖、图像、素材、商标和品牌不在该许可范围内。third_party/tacz-sdk 为上游 SDK 的头文件与客户端导入库，遵循 [TaCZ-Bedrock 上游条款](https://github.com/MRUIAW/TACZ-Bedrock)。curl 的许可见 [COPYING](third_party/curl/COPYING)。使用或再分发前请核查相关权利。
+
+本项目为非官方社区项目，与 Mojang 或 Microsoft 无关联，未获其批准或背书。
