@@ -32,4 +32,10 @@ tests/e2e/*.log
 .DS_Store
 Thumbs.db
 
-/.codex/config.toml
+# Local agent configuration and AOCI state
+/.codex/
+/.mcp.json
+/.aoci/
+/aoci.txt
+/aoci.*.txt
+/Logs/client-aoci/
