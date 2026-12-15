@@ -112,7 +112,7 @@ h2 { font-size: 23px; margin: 40px 0 16px; padding-top: 26px; border-top: 1px so
 .markdown-section li::marker { color: var(--accent) }
 .markdown-section :is(p, li, td) a:hover { text-decoration: underline }
 blockquote { margin: 22px 0; padding: 1px 18px; border-left: 3px solid var(--accent); background: var(--tint); border-radius: 0 6px 6px 0 }
-table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-spacing: 0; border: 1px solid var(--line); border-radius: 8px; margin: 20px 0; font-size: 15px }
+table { font-variant-numeric: tabular-nums; display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-spacing: 0; border: 1px solid var(--line); border-radius: 8px; margin: 20px 0; font-size: 15px }
 td, th { padding: 10px 16px; text-align: left; vertical-align: top }
 td { border-top: 1px solid var(--line) }
 th { color: var(--strong); background: var(--raised); white-space: nowrap }
@@ -145,6 +145,48 @@ pre code { display: block; overflow-x: auto; color: var(--text); background: tra
 .home .markdown-section ul { list-style: none; padding: 0 }
 .home .markdown-section li { border-bottom: 1px solid var(--line); padding: 11px 0; margin: 0; color: var(--muted); font-size: 15px }
 .home .markdown-section li a { margin-right: 8px; font-weight: 500 }
+/* Illustrated guides */
+.guide-shot {
+  display: block;
+  margin: 20px auto 26px;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--surface);
+  cursor: zoom-in;
+}
+.guide-shot:hover { border-color: var(--accent) }
+.guide-shot img { display: block; max-width: 100%; height: auto }
+.guide-shot span, .viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--text);
+  line-height: 1.6;
+}
+.guide-shot span::after { content: "放大 ↗"; color: var(--accent); margin-left: auto; white-space: nowrap }
+body:has(#viewer[open]) { overflow: hidden }
+#viewer {
+  padding: 0;
+  width: fit-content;
+  max-width: 96vw;
+  max-height: 96dvh;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface);
+}
+#viewer::backdrop { background: rgb(3 8 13 / 88%) }
+.viewer-bar span { margin-right: auto }
+.viewer-bar button { flex: none; color: var(--accent); min-height: 32px }
+.viewer-frame { overflow: auto; max-height: calc(96dvh - 96px); max-width: calc(96vw - 2px) }
+.viewer-frame img { display: block; margin: auto; max-width: 100%; max-height: calc(96dvh - 96px); cursor: zoom-in }
+.viewer-frame.original img { max-width: none; max-height: none; cursor: zoom-out }
 @media (max-width: 1040px) {
   :root { --rail: 219px }
   .routes a { padding: 15px; gap: 12px }

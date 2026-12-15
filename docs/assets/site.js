@@ -12,6 +12,7 @@ const icons = {
   play: 'M3 10q.5-4 4-4h10q3.5 0 4 4l1 7q-1 4-6-1H8q-5 5-6 1ZM6 11h4m-2-2v4m7-1h.4m2-2h.4',
   key: 'M13 13a6 6 0 1 0-2-2L2 20v2h5v-3h3v-3ZM17 7h.4',
   map: 'M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3ZM9 3v15M15 6v15',
+  chart: 'M3 3v18h18M6 8l5 1 4-4 6 11',
   log: 'M3 12a9 9 0 1 0 3-6L3 9m0-5v5h5m4-2v6l4 2',
   help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2m0 3v.2',
   chat: 'M3 4h18v13H9l-6 4ZM7 9h10M7 12h6'
@@ -40,6 +41,7 @@ document.addEventListener('click', event => {
   if (event.target.closest('.sidebar a, .sidebar-mask, .bar a')) menu(false)
 })
 document.addEventListener('keydown', event => {
+  if ($('#viewer').open) return
   if (event.key === 'Escape') {
     if ($('.search input')?.value) $('.search .clear-button')?.click()
     else menu(false)
@@ -49,6 +51,35 @@ document.addEventListener('keydown', event => {
     if (matchMedia('(max-width: 800px)').matches) menu(true)
     $('.search input')?.focus()
   }
+})
+
+const viewer = $('#viewer')
+const frame = $('.viewer-frame')
+const scale = $('#viewer-scale')
+function showOriginal(original) {
+  frame.classList.toggle('original', original)
+  scale.textContent = original ? '适应屏幕' : '原始大小'
+  frame.scrollTo(0, 0)
+}
+scale.onclick = () => showOriginal(!frame.classList.contains('original'))
+$('#viewer-close').onclick = () => viewer.close()
+viewer.onclick = event => {
+  if (event.target === viewer || event.target === frame) viewer.close()
+  if (event.target === frame.firstElementChild) scale.click()
+}
+window.addEventListener('hashchange', () => viewer.close())
+
+function preview(button) {
+  const img = button.querySelector('img')
+  $('#viewer-caption').textContent = img.alt
+  frame.firstElementChild.src = img.src
+  frame.firstElementChild.alt = img.alt
+  viewer.showModal()
+  showOriginal(false)
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest('.guide-shot')
+  if (button) preview(button)
 })
 
 function copyButton(pre) {
@@ -69,7 +100,7 @@ function copyButton(pre) {
   pre.append(button)
 }
 
-const navIcons = ['home','box','monitor','play','settings','server','key','settings','map','log','help','chat']
+const navIcons = ['home','box','monitor','play','settings','server','key','settings','map','chart','log','help','chat']
 function render(vm) {
   const article = $('.markdown-section')
   const home = vm.route.path === '/'
@@ -126,6 +157,19 @@ function layout(html, home) {
   article.content.querySelectorAll('.routes a').forEach(link => {
     link.href = '#/' + link.getAttribute('href').replace(/\.md$/, '')
   })
+  // Keep screenshots readable as standard Markdown on GitHub, too.
+  article.content.querySelectorAll('p > img[src*="assets/guide/"]:only-child').forEach(img => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'guide-shot'
+    button.setAttribute('aria-haspopup', 'dialog')
+    button.setAttribute('aria-label', '放大查看' + img.alt)
+    const caption = document.createElement('span')
+    caption.textContent = img.alt
+    img.loading = 'lazy'
+    img.replaceWith(button)
+    button.append(img, caption)
+  })
   // Preserve the column labels when narrow screens stack a table row.
   article.content.querySelectorAll('table').forEach(table => {
     const labels = [...table.querySelectorAll('th')].map(th => th.textContent)
@@ -148,7 +192,7 @@ window.$docsify = {
   subMaxLevel: 0,
   notFoundPage: '404.md',
   search: {
-    namespace: 'bedrockops-beta3',
+    namespace: 'bedrockops-beta3-r12',
     placeholder: '搜索文档…',
     noData: '没有匹配结果，请换个关键词',
     hideOtherSidebarContent: true,

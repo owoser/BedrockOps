@@ -10,6 +10,7 @@
   - [授权与迁移](/server/license.md)
   - [服务端配置](/server/configuration.md)
   - [地图与房间管理](/server/admin.md)
+  - [单服性能实测](/server/performance.md)
 - 更多
   - [更新日志](/changelog.md)
   - [常见问题](/faq.md)

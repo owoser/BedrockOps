@@ -14,6 +14,7 @@
 - [版本与依赖](compatibility.md) · 核对游戏、加载器和双端构建
 - [客户端配置](client/configuration.md) · 调整 HUD、网络延迟和封面隐私
 - [服务端配置](server/configuration.md) · 设置人数、时长、槽位和 AI 上限
+- [单服性能实测](server/performance.md) · 对照不同房间数下的 TPS 和 AI 调度耗时
 - [更新日志](changelog.md) · 查看当前开发版本与升级提醒
 
 更多内容请查看[房间与对局](client/play.md)、[授权与迁移](server/license.md)、[地图管理](server/admin.md)、[常见问题](faq.md)和[反馈与许可](about.md)。

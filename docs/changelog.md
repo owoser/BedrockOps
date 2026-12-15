@@ -4,6 +4,11 @@
 
 ## 2026 年 12 月 16 日
 
+**文档更新**
+
+- [玩家指南](client/play.md)和[服主指南](server/admin.md)加入带编号的实机截图，点击图片可放大查看。
+- 新增 [R12 单服性能实测](server/performance.md)，对比 12 月 15 日两个构建在不同 Bot 数量下的表现。
+
 **Beta 3 · 开发预览**　`26.60.14001-beta3-202612160052`
 
 - [同步客户端构建版本](https://github.com/owoser/BedrockOps/commit/b85554b)，与配套服务端使用相同的完整版本号。
