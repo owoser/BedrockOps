@@ -1,7 +1,7 @@
 format = 4
 id = "github.com/owoser/BedrockOps"
 # LeviLamina 26.60.14 修订 1；预发布后缀为 beta3-<YYYYMMDDHHmm>（beta3 对应 TaCZ beta.3，末尾为构建时间）。
-version = "26.60.14001-beta3-202612151741"
+version = "26.60.14001-beta3-202612160052"
 
 [info]
 name = "基岩行动 (Bedrock Ops)"
