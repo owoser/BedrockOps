@@ -2,7 +2,7 @@
 
 ## 导入成功，为什么进不了服
 
-先确认 LeviLauncher 启动的是导入模组的那个实例。检查加载器日志中 Bedrock Ops、TaCZ-Bedrock 和 URDE 的加载结果。再和服主逐字核对[完整版本](compatibility.md)，特别是最后的时间戳。不要用源码压缩包代替客户端安装包。
+先确认 LeviLauncher 启动的是导入模组的那个实例。检查加载器日志中 Bedrock Ops、TaCZ-Bedrock 和 URDE 的加载结果。再和服主逐字核对[完整版本](compatibility.md)，特别是构建号和 TaCZ 后缀。不要用源码压缩包代替客户端安装包。
 
 ## 进了大厅却没有菜单或图标
 

@@ -40,10 +40,10 @@ rule("gamemod.modpacker")
         assert(type(revision) == "number" and revision % 1 == 0 and revision >= 1 and revision <= 999,
                "version.json release revision must be an integer in 1..999")
         local baseVersion = string.format("%s.%s.%d", major, minor, tonumber(patch) * 1000 + revision)
-        local prerelease = releaseVersion.prerelease
-        assert(type(prerelease) == "string" and prerelease:match("^beta3%-%d+$") and #prerelease == 18
-               and releaseVersion.version == baseVersion .. "-" .. prerelease,
-               "version.json must use the TaCZ beta.3 prerelease and a 12-digit build time")
+        local baseline = assert(taczVersionRange:match("^>=(%S+) "), "Invalid TaCZ range")
+        local suffix = baseline:gsub("[%.%-]", "")
+        assert(releaseVersion.prerelease == suffix and releaseVersion.version == baseVersion .. "-" .. suffix,
+               "version.json must match the LL revision and TaCZ baseline")
         local variables = {
             modName = "BedrockOps",
             modFile = "BedrockOps.dll",

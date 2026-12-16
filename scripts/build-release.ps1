@@ -1,7 +1,6 @@
 param(
     [switch]$ValidateOnly,
     [switch]$PackageOnly,
-    [switch]$StampBuildTime,
     [ValidateSet('client')]
     [string]$Side = 'client'
 )
@@ -23,47 +22,15 @@ if ($parts.Count -ne 3 -or $release.leviLaminaVersion -notmatch '^\d+\.\d+\.\d+$
 }
 
 $baseVersion = "$($parts[0]).$($parts[1]).$([int]$parts[2] * 1000 + $release.revision)"
-$prereleaseProperty = $release.PSObject.Properties['prerelease']
-if ($StampBuildTime) {
-    if ($ValidateOnly -or $PackageOnly) {
-        throw '-StampBuildTime cannot be combined with -ValidateOnly or -PackageOnly'
-    }
-    $stamp = Get-Date -Format 'yyyyMMddHHmm'
-    $newPre = "beta3-$stamp"
-    $newVer = "$baseVersion-$newPre"
-    $release.prerelease = $newPre
-    $release.version = $newVer
-    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-    $versionJson = @"
-{
-  "version": "$newVer",
-  "leviLaminaVersion": "$($release.leviLaminaVersion)",
-  "revision": $($release.revision),
-  "prerelease": "$newPre"
+if ($taczRange -cnotmatch '^>=(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))? ') {
+    throw 'Unsupported TaCZ version range'
 }
-"@
-    [IO.File]::WriteAllText($versionPath, $versionJson.Replace("`r`n", "`n") + "`n", $utf8NoBom)
-    $lipRaw = Get-Content -LiteralPath $lipPath -Raw
-    $lipUpdated = [regex]::Replace($lipRaw, '(?m)^version\s*=\s*"[^"]+"', "version = `"$newVer`"", 1)
-    if ($lipUpdated -ceq $lipRaw -and $lipRaw -notmatch "(?m)^version\s*=\s*`"$([regex]::Escape($newVer))`"") {
-        throw 'Failed to update version field in lip.toml'
-    }
-    [IO.File]::WriteAllText($lipPath, $lipUpdated, $utf8NoBom)
-    $release = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
-    $prereleaseProperty = $release.PSObject.Properties['prerelease']
-    Write-Host "Stamped live build version: v$newVer"
+$suffix = $Matches[1] + $Matches[2] + $Matches[3]
+if ($Matches.ContainsKey(4)) { $suffix += "beta$($Matches[4])" }
+if ($release.prerelease -isnot [string] -or $release.prerelease -cne $suffix) {
+    throw "Expected TaCZ suffix $suffix"
 }
-
-if ($null -eq $prereleaseProperty -or $prereleaseProperty.Value -isnot [string] -or
-    $prereleaseProperty.Value -cnotmatch '\Abeta3-([0-9]{12})\z') {
-    throw 'Expected prerelease beta3-YYYYMMDDHHmm for the TaCZ beta.3 SDK'
-}
-$parsedStamp = [datetime]::MinValue
-if (-not [datetime]::TryParseExact($Matches[1], 'yyyyMMddHHmm', [Globalization.CultureInfo]::InvariantCulture,
-    [Globalization.DateTimeStyles]::None, [ref]$parsedStamp)) {
-    throw "Invalid build time in prerelease '$($prereleaseProperty.Value)'"
-}
-$expectedVersion = "$baseVersion-$($prereleaseProperty.Value)"
+$expectedVersion = "$baseVersion-$suffix"
 if ($release.version -cne $expectedVersion) {
     throw "version.json mismatch: got '$($release.version)', expected '$expectedVersion'"
 }

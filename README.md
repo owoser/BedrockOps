@@ -26,7 +26,7 @@ xmake build -y
 pwsh -NoProfile -File scripts/build-release.ps1 -PackageOnly
 ```
 
-输出在 dist 目录。工程固定构建客户端，src-common 保存与同版本服务端配套的协议和公共类型。协议变更需双端回归。
+从源码单独构建沿用 version.json 的配套版本。输出在 dist 目录，文件名为 `BedrockOps-client-v<version>.mcmod`。工程固定构建客户端，src-common 保存与同版本服务端配套的协议和公共类型。协议变更需双端回归。
 
 ## 许可范围
 
