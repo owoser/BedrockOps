@@ -17,7 +17,8 @@ inline constexpr std::uint32_t kFpsHud       = 1u << 1;
 inline constexpr std::uint32_t kRttProbe     = 1u << 2;
 inline constexpr std::uint32_t kTaczSdk      = 1u << 3;
 inline constexpr std::uint32_t kMapPresentation = 1u << 4;
-inline constexpr std::uint32_t kAll          = kUiNative | kFpsHud | kRttProbe | kTaczSdk | kMapPresentation;
+inline constexpr std::uint32_t kCombatFeedback = 1u << 5;
+inline constexpr std::uint32_t kAll          = kUiNative | kFpsHud | kRttProbe | kTaczSdk | kMapPresentation | kCombatFeedback;
 } // namespace CapabilityFlags
 
 } // namespace gamemod_tacz::net

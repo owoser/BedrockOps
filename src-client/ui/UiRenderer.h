@@ -32,11 +32,10 @@ struct TextInputLayout {
     std::vector<std::pair<float, std::size_t>> stops; // Logical x -> original UTF-8 offset.
     [[nodiscard]] std::size_t at(float x) const;
 };
-inline constexpr Color Back{12.f / 255, 24.f / 255, 34.f / 255},
-    Panel{19.f / 255, 35.f / 255, 46.f / 255}, Card{24.f / 255, 43.f / 255, 55.f / 255},
-    Line{49.f / 255, 72.f / 255, 84.f / 255};
-inline constexpr Color White{.94f, .97f, .98f}, Muted{.66f, .77f, .82f}, Amber{1.f, .745f, .318f},
-    Cyan{.38f, .96f, .89f};
+inline constexpr Color Back{13.f/255,18.f/255,23.f/255}, Panel{22.f/255,30.f/255,37.f/255},
+    Card{.106f,.145f,.18f}, Line{48.f/255,60.f/255,70.f/255};
+inline constexpr Color White{.95f,.96f,.97f}, Muted{.645f,.694f,.733f}, Amber{1.f,.66f,.28f},
+    Cyan{99.f/255,215.f/255,192.f/255};
 inline constexpr Color Red{1.f, .35f, .36f}, Blue{.34f, .65f, 1.f}, Green{.34f, .92f, .58f};
 
 class IconPaths {
@@ -59,7 +58,8 @@ class UiRenderer {
     UiRenderer(UiRenderer const&) = delete;
     UiRenderer& operator=(UiRenderer const&) = delete;
     float const width, height;
-    Point const mouse;
+    Point const pointer;
+    Point mouse; // Hidden from covered layers, restored for the topmost popup.
 
     void flushText();
     void clearTooltip();
@@ -78,8 +78,17 @@ class UiRenderer {
     bool coverImage(Rect, std::filesystem::path const&, Point imageSize, bool crop, float zoom = 1.f);
     void verticalShade(Rect, Color color, float startAlpha, float endAlpha);
     bool artwork(Rect r, std::string_view name, bool cover = false);
+    struct Interaction {
+        Point over{}, down{};
+        float hoverMs = 0, press = 0;
+        bool animate = false;
+    } interaction;
+    float hover(Rect box) const;
+    void primary(Rect box, std::string_view label, bool arrow);
+    bool surface(Rect box, std::string_view name, Color tint = {1,1,1});
     void drawPanel(Rect r, Color accent = Cyan);
     void drawCard(Rect r, bool selected = false);
+    void interactiveCard(Rect r);
     void drawButton(Rect r, std::string_view label, bool enabled = true, Color tint = Cyan);
     void drawTab(Rect r, std::string_view label, bool selected);
     void drawProgressBar(Rect r, float progress, Color tint = Cyan);

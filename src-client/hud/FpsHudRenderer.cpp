@@ -28,18 +28,6 @@ Color faded(Color color, float a) {
     color.a *= a;
     return color;
 }
-std::string_view modeLabel(net::HudMode mode) {
-    switch (mode) {
-    case net::HudMode::Domination:
-        return "据点争夺";
-    case net::HudMode::SearchDestroy:
-        return "爆破模式";
-    case net::HudMode::FreeForAll:
-        return "个人死斗";
-    default:
-        return "团队死斗";
-    }
-}
 void drawEnding(UiRenderer& r, HudSnapshot const& state, float y) {
     auto title = data::str(state.objective, "endingTitle");
     if (title.empty()) {
@@ -69,23 +57,30 @@ void drawEnding(UiRenderer& r, HudSnapshot const& state, float y) {
 }
 void drawTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_point now) {
     float const x = r.width * .5f - 104;
-    r.drawPanel({x, 7, 208, 33});
+    float const mid = r.width * .5f;
+    bool const solo = state.mode == net::HudMode::FreeForAll;
+    auto const left = solo ? data::integer(state.objective, "selfScore") : state.blueScore;
+    auto const right = solo ? data::integer(state.objective, "leaderScore") : state.redScore;
     int secs = std::clamp(state.timeRemainingSec, 0, 86400);
     if (state.phase == net::HudPhase::InGame && state.received != ClientClock::time_point{}) {
         auto const elapsed =
             static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - state.received).count());
         secs = std::max(0, secs - std::max(0, elapsed));
     }
-    r.text({x + 67, 8, 74, 14}, std::format("{:02}:{:02}", secs / 60, secs % 60), Amber, 1.12f, Align::Center);
-    r.text({x + 59, 23, 90, 12}, modeLabel(state.mode), Muted, .72f, Align::Center);
-    r.icon({x + 7, 13, 17, 17}, "team_red_crest.png", Red, "R");
-    r.icon({x + 185, 13, 17, 17}, "team_blue_crest.png", Blue, "B");
-    r.text({x + 24, 9, 36, 21}, std::to_string(state.redScore), Red, 1.3f, Align::Center);
-    r.text({x + 148, 9, 36, 21}, std::to_string(state.blueScore), Blue, 1.3f, Align::Center);
-    if (state.targetScore > 0) {
-        r.drawProgressBar({x + 5, 34, 55, 2}, static_cast<float>(state.redScore) / state.targetScore, Red);
-        r.drawProgressBar({x + 148, 34, 55, 2}, static_cast<float>(state.blueScore) / state.targetScore, Blue);
-    }
+    bool const goal = state.targetScore > 0;
+    auto const time = std::format("{:02}:{:02}", secs / 60, secs % 60);
+    auto const center = goal ? std::to_string(state.targetScore) : time;
+    float const gap = std::max(20.f, 6.f + center.size() * 4.5f);
+    r.artwork({mid-gap-82, 6, 82, 20}, "score_teal.png");
+    r.artwork({mid+gap, 6, 82, 20}, "score_orange.png");
+    auto const number = [&](float cx, float width, std::string const& text, float top, float size) {
+        r.text({cx-width/2+1,top+1,width,20}, text, {0,0,0,.72f}, size, Align::Center);
+        r.text({cx-width/2,top,width,20}, text, White, size, Align::Center);
+    };
+    number(mid-gap-24, 46, std::to_string(left), 5, 1.48f);
+    number(mid+gap+24, 46, std::to_string(right), 5, 1.48f);
+    number(mid, 2*gap, center, 6, 1.22f);
+    if (goal) number(mid, 76, time, 21, .97f);
     float y = 43;
     if (state.phase == net::HudPhase::MatchEnd) {
         drawEnding(r, state, y);
@@ -133,6 +128,76 @@ void drawTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_point no
     } else if (state.phase == net::HudPhase::Countdown || state.phase == net::HudPhase::RoundEnd) {
         r.drawBadge({x + 50, y, 108, 14}, state.phase == net::HudPhase::Countdown ? "部署中" : "回合结束", Amber);
     }
+}
+void drawPersonal(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& p, ClientClock::time_point now) {
+    auto const& opt = p.combat;
+    auto age = [&](auto const& event) { return std::chrono::duration<float>(now-event.received).count(); };
+    constexpr Color gold{1.f,.81f,.31f}, teal{.42f,1.f,.90f};
+    float const cx = r.width/2, cy = r.height/2;
+    int row = 0;
+    for (auto it = s.combat.rbegin(); it != s.combat.rend() && row < 3; ++it) {
+        auto const& e = *it;
+        float const t = age(e);
+        if (t >= 2.f) break;
+        float const a = p.motion ? std::min(1.f,(2.f-t)*3.f) : 1.f;
+        float const shift = p.motion == 2 ? 6.f*std::pow(std::max(0.f,1.f-t*7),2.f) : 0.f;
+        auto line = [&](std::string const& text, Color tint, float scale) {
+            if (row >= 3) return;
+            Rect box{cx+19+shift, cy+9+row++*13.f,cx-23-shift,13};
+            r.text({box.x+1,box.y+1,box.w,box.h},text,{0,0,0,.83f*a},scale);
+            r.text(box,text,faded(tint,a),scale);
+        };
+        if (opt.text && (e.kill || e.assist)) {
+            std::string action = e.assist ? "击杀助攻" : e.revenge ? "复仇击杀" : e.headshot ? "爆头击杀" : "击杀";
+            if (e.revenge && e.headshot) action += " · 爆头";
+            if (e.score) action += std::format("  {:+}",e.score);
+            if (opt.chain && e.chain > 1) action += std::format("  ·  {} 连杀",e.chain);
+            line(action, e.assist ? teal : e.headshot ? gold : White, 1.08f);
+        }
+        if (opt.damage && e.damage > 0) {
+            auto amount = std::format("{:.2f}",e.damage);
+            if (amount == "0.00") amount = "<0.01";
+            else {
+                while (amount.ends_with('0')) amount.pop_back();
+                if (amount.ends_with('.')) amount.pop_back();
+            }
+            line("伤害  " + amount, White, .94f);
+        }
+        if (opt.text && e.kill) {
+            std::string detail;
+            auto add = [&](std::string const& label) { if (!detail.empty()) detail += " · "; detail += label; };
+            if (e.longshot()) add(std::format("远距离击杀 {:.0f}m",e.distance));
+            if (e.first) add("首杀");
+            if (e.stopped > 0) add(std::format("终结 {} 连杀",e.stopped));
+            if (!detail.empty()) line(detail, e.headshot ? gold : teal, .87f);
+        }
+    }
+    if (!opt.icons) return;
+    CombatEvent const* icons[5]{};
+    int count = 0;
+    for (auto it = s.combat.rbegin(); it != s.combat.rend() && count < 5; ++it) {
+        if (it->kill) {
+            icons[count++] = &*it;
+            if (!opt.chain || it->chain == 1) break;
+        }
+    }
+    if (!count) return;
+    auto const t = age(*icons[0]);
+    if (t >= 3.f) return;
+    auto const alpha = p.motion ? std::min(1.f,(3.f-t)*2.5f) : 1.f;
+    float const y = r.height-std::clamp(r.height*.17f,46.f,72.f);
+    float const slide = p.motion == 2 ? std::max(0.f,1.f-t*6.f) : 0.f;
+    for (int i=0; i<count; ++i) {
+        auto const head = icons[i]->headshot;
+        auto const size = 18.f + (i ? 0.f : 6.f*slide);
+        float const x = cx + ((count-1)*.5f-i)*21.f + (i ? slide*(icons[0]->chain>5 ? 21.f : 10.5f) : 0.f);
+        Rect const b{x-size*.5f,y-size*.5f-(i ? 0 : 5*slide),size,size};
+        auto const file = head ? "kill_headshot.png" : "combat_skull.png";
+        r.icon({b.x+1,b.y+1,size,size},file,{0,0,0,.65f*alpha},"×",true);
+        r.icon(b,file,faded(head ? gold : White,alpha),"×",true);
+    }
+    if (opt.chain && icons[0]->chain > 5)
+        r.text({cx+56,y-8,55,16},std::format("×{}",icons[0]->chain),faded(White,alpha),1.15f);
 }
 void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point now) {
     float y = 49;
@@ -246,7 +311,7 @@ void FpsHudRenderer::reset() {
     mLastFrame = {};
     mFps = 0;
 }
-void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bool allowModify) const {
+void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bool allowModify, std::string_view returnKey) const {
     constexpr float y = 8.f, h = 22.f;
     auto const w = std::min(r.width - 12.f, 472.f);
     auto const x = (r.width - w) * .5f;
@@ -254,13 +319,14 @@ void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bo
     r.fill({x + 1, y + 1, w - 2, h - 2}, {.05f, .08f, .09f, .82f});
     bool const wide = w >= 420.f;
     bool const narrow = w < 220.f;
-    auto const keys = wide ? (allowModify ? "· [Z] 3D 改枪  ·  [G] 返回枪匠台  ·  [ESC] 结束检视"
-                                         : "· [G] 返回枪匠台  ·  [ESC] 结束检视")
-                           : narrow ? (allowModify ? "[Z]  [G]  [ESC]" : "[G]  [ESC]")
-                                    : (allowModify ? "[Z] 改枪  [G] 返回  [ESC] 结束" : "[G] 返回  [ESC] 结束");
-    // An unusually long pack name may be shortened, but not the exit controls.
-    auto const keyW = wide ? (allowModify ? 286.f : 202.f)
-                          : narrow ? (allowModify ? 84.f : 64.f) : (allowModify ? 169.f : 117.f);
+    auto const keys = wide
+        ? std::format("{}· [{}] 返回枪匠台  ·  [ESC] 结束检视", allowModify ? "· [Z] 3D 改枪  " : "", returnKey)
+        : narrow ? std::format("{}[{}]  [ESC]", allowModify ? "[Z]  " : "", returnKey)
+                 : std::format("{}[{}] 返回  [ESC] 结束", allowModify ? "[Z] 改枪  " : "", returnKey);
+    // Reserve extra room for multi-character key labels before clipping the item name.
+    auto const keyW = (wide ? (allowModify ? 286.f : 202.f)
+                          : narrow ? (allowModify ? 84.f : 64.f) : (allowModify ? 169.f : 117.f))
+                    + 7.f * (static_cast<float>(returnKey.size()) - 1.f);
     auto const leftW = w - keyW - 10.f;
     r.text({x + 5, y, leftW, h}, std::format("{}{}", wide ? "3D 检视中：" : "检视：", gunName), White);
     r.text({x + leftW + 5, y, keyW, h}, keys, Cyan, 1.f, Align::Right);
@@ -276,15 +342,20 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
     }
     if (!s.accepted || !s.hudActive || (modal && !p.overlayWithModal)) return;
     if (p.showPing) {
-        constexpr float margin = 6.f, cardW = 221.f, cardH = 16.f;
-        constexpr float pingX = 19.f, pingW = 88.f, statsX = pingX + pingW + 4.f, rightPad = 3.f;
+        constexpr float margin = 6.f, cardH = 16.f;
+        bool const compact = s.hud.phase >= net::HudPhase::Countdown && r.width < 710;
+        float const cardW = compact ? std::clamp(r.width/2-116.f,56.f,120.f) : 221.f;
         auto const x = p.pingRight ? r.width - cardW - margin : margin;
         auto const tint = pingColor(s.pingMs);
         r.fill({x, margin, cardW, cardH}, {.033f, .047f, .055f, .89f});
         r.icon({x + 3, margin + 1, 14, 14}, pingIcon(s.pingMs), tint, "|");
-        r.text({x + pingX, margin, pingW, cardH}, s.pingMs >= 0 ? std::format("延迟 {} 毫秒", s.pingMs) : "网络延迟 —", tint);
-        r.text({x + statsX, margin, cardW - statsX - rightPad, cardH},
-               std::format("抖动 {} 毫秒 · {} 帧", s.jitterMs, static_cast<int>(std::round(mFps))), Muted);
+        if (compact) {
+            r.text({x+19,margin,cardW-21,cardH},s.pingMs>=0 ? std::format("{} ms",s.pingMs) : "—",tint);
+        } else {
+            r.text({x+19,margin,88,cardH},s.pingMs>=0 ? std::format("延迟 {} 毫秒",s.pingMs) : "网络延迟 —",tint);
+            r.text({x+111,margin,107,cardH},
+                   std::format("抖动 {} 毫秒 · {} 帧",s.jitterMs,static_cast<int>(std::round(mFps))),Muted);
+        }
     }
     if (s.hud.phase < net::HudPhase::Countdown) return;
     // A correlated personal end scene is owned by ClientUiHost. Keep the compact legacy result for
@@ -293,6 +364,7 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
     if (!personalEnding) drawTop(r, s.hud, now);
     bool const showCombatFeedback = s.hud.phase != net::HudPhase::MatchEnd;
     if (showCombatFeedback) drawFeed(r, s, now);
+    if (showCombatFeedback && !s.hud.spectator && !scoreboardHeld && !modal) drawPersonal(r,s,p,now);
     if (showCombatFeedback && s.hit.received != ClientClock::time_point{}) {
         auto const fade = 1.f - std::chrono::duration<float, std::milli>(now - s.hit.received).count() / 150.f;
         if (fade > 0.f) {

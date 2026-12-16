@@ -132,6 +132,7 @@ void RoomStateSyncPacket::write(::BinaryStream& stream) const {
     auto limit = kMaxJsonPayloadBytes;
     if (syncKind == static_cast<std::uint8_t>(RoomSyncKind::MapPresentation)) limit = kMapAnswerBytes;
     if (syncKind == static_cast<std::uint8_t>(RoomSyncKind::LocalCoverChunk)) limit = kLocalChunkPacketBytes;
+    if (syncKind == static_cast<std::uint8_t>(RoomSyncKind::CombatFeedback)) limit = 512;
     if (auto r = readStringField(stream, payloadJson, limit); !r) return r;
     return {};
 }

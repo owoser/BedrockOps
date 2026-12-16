@@ -85,6 +85,7 @@ void ClientUiHost::Impl::moveDropdown(int delta) {
 void ClientUiHost::Impl::chooseDropdown(int index) {
     if (!dropdown.submitted || index < 0 || index >= static_cast<int>(dropdown.options.size()) ||
         !dropdown.options[index].enabled || !dropdown.select) return;
+    cue(Cue::Tap);
     auto select = dropdown.select;
     if (!dropdown.multi) closeDropdown();
     else dropdown.submitted = false; // Reports/pages refresh their state and callback next frame.
@@ -116,7 +117,12 @@ void ClientUiHost::Impl::drawDropdownLayer(UiRenderer& r) {
         auto const& option = dropdown.options[index];
         Rect const b{panel.x + 2, panel.y + 2 + static_cast<float>(row) * step,
                      panel.w - (scrollable ? 8.f : 4.f), step};
-        if (option.enabled && b.contains(r.mouse) && !dropdown.keyboard) dropdown.active = index;
+        if (option.enabled && b.contains(r.mouse) && !dropdown.keyboard) {
+            if (frameFx.popup == 1 && dropdown.active != index &&
+                (r.mouse.x != frameFx.pointer.x || r.mouse.y != frameFx.pointer.y))
+                hoverCue(ClientClock::now());
+            dropdown.active = index;
+        }
         bool const highlighted = option.enabled && index == dropdown.active;
         if (highlighted || option.checked) r.fill(b, highlighted ? Color{.10f, .26f, .30f} : Card);
         if (dropdown.multi) {
@@ -158,7 +164,7 @@ bool ClientUiHost::Impl::dropdownMouse(Point p, int action, int value) {
     }
     if (action > 0 && value == 1) {
         if (!dropdown.submitted) { closeDropdown(); return true; }
-        if (!dropdown.panel.contains(p)) { closeDropdown(); return true; }
+        if (!dropdown.panel.contains(p)) { cue(Cue::Back); closeDropdown(); return true; }
         if (action != 1 || !dropdown.panel.inset(2).contains(p)) return true;
         auto const count = static_cast<int>(dropdown.options.size());
         auto const visibleCount = std::min(count, dropdown.capacity);
@@ -172,7 +178,7 @@ bool ClientUiHost::Impl::dropdownMouse(Point p, int action, int value) {
 
 bool ClientUiHost::Impl::dropdownKey(int code, bool repeat) {
     if (!dropdown.id.empty()) {
-        if (code == VK_ESCAPE || code == VK_TAB) { if (!repeat) closeDropdown(); }
+        if (code == VK_ESCAPE || code == VK_TAB) { if (!repeat) { cue(Cue::Back); closeDropdown(); } }
         else if (code == VK_UP || code == VK_DOWN || code == VK_LEFT || code == VK_RIGHT) {
             dropdown.keyboard = true;
             moveDropdown(code == VK_UP || code == VK_LEFT ? -1 : 1);
@@ -185,6 +191,7 @@ bool ClientUiHost::Impl::dropdownKey(int code, bool repeat) {
         (code != VK_RETURN && code != VK_SPACE && code != VK_DOWN && code != VK_UP)) return false;
     auto it = std::ranges::find(dropdownAnchors, focusedDropdown, &DropdownAnchor::id);
     if (it == dropdownAnchors.end()) return false;
+    cue(Cue::Tap);
     it->open();
     dropdown.keyboard = true;
     return true;

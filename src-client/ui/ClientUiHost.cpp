@@ -12,6 +12,10 @@
 #include "ui/TextEdit.h"
 #include "ui/TransientFeedback.h"
 #include "ui/UiRenderer.h"
+#include "ui/LocalFace.h"
+#include "ui/MenuAudio.h"
+#include "ui/CombatAudio.h"
+#include "ui/Shortcuts.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/input/KeyInputEvent.h"
 #include "ll/api/event/input/MouseInputEvent.h"
@@ -289,10 +293,61 @@ struct ClientUiHost::Impl {
         std::function<void()> click;
         bool keepInput = false;
         std::function<void(Point)> clickText{};
+        Cue sound = Cue::Tap;
     };
     ClientNetSession& session;
     FpsHudRenderer& hud;
     IconPaths icons;
+    enum class SettingsPage { General, Keys, Effects, Combat };
+    SettingsPage settingsPage = SettingsPage::General;
+    Shortcuts shortcuts;
+    Shortcuts::Action listening = Shortcuts::Count;
+    std::string bindingHint;
+    void selectSettings(SettingsPage page) {
+        settingsPage = page;
+        listening = Shortcuts::Count;
+        bindingHint.clear();
+    }
+    void captureShortcut(int code) {
+        if (code == VK_ESCAPE) {
+            listening = Shortcuts::Count;
+            bindingHint.clear();
+            return;
+        }
+        if (!foregroundInputWindow() || !viewportIsCurrent()) {
+            selectSettings(SettingsPage::Keys);
+            return;
+        }
+        if (!Shortcuts::allowed(code, listening) ||
+            (GetKeyState(VK_CONTROL) & 0x8000) || (GetKeyState(VK_SHIFT) & 0x8000) ||
+            (GetKeyState(VK_MENU) & 0x8000) || (GetKeyState(VK_LWIN) & 0x8000) || (GetKeyState(VK_RWIN) & 0x8000)) {
+            bindingHint = "该键不可用，请按一个其他单键";
+            return;
+        }
+        for (int i = 0; i < Shortcuts::Count; ++i) {
+            if (i != listening && shortcuts.key[i] == code) {
+                bindingHint = std::format("已用于{}，请换一个键", Shortcuts::labels[i]);
+                cue(Cue::Error);
+                return;
+            }
+        }
+        shortcuts.key[listening] = code;
+        selectSettings(SettingsPage::Keys);
+        tab = false;
+        cue(Cue::Confirm);
+        storePreferences();
+    }
+    MenuAudio audio;
+    CombatAudio combatAudio;
+    LocalFace face;
+    ClientClock::time_point avatarDue{}, hoverAt{};
+    struct Style {
+        bool sound = true, hover = true, avatar = true, outer = true;
+        int volume = 65, motion = 2;
+    } style;
+    void cue(Cue id) {
+        if (style.sound && style.volume > 0) audio.play(id, style.volume * .01f);
+    }
     HudPreferences prefs;
     std::filesystem::path preferencesPath;
     int coverCacheMiB = bedrockops::covers::kDefaultDiskBudgetMiB;
@@ -689,6 +744,7 @@ struct ClientUiHost::Impl {
         }
     }
     void dismissDialog() {
+        selectSettings(SettingsPage::General);
         if (dialog == Dialog::CoverEditor) resetAdminCoverEditor();
         dialog = Dialog::None;
         closeDropdown();
@@ -793,7 +849,82 @@ struct ClientUiHost::Impl {
             break;
         }
     }
+    struct MenuFrame {
+        Rect over{};
+        Point pointer{}, down{};
+        ClientClock::time_point entered{}, pressed{}, changed{};
+        int screenId = -1, reportId = -1, layerId = -1;
+        int popup = 0;
+        SettingsPage page = SettingsPage::General;
+        bool settlement = false;
+    } frameFx;
+    uint64_t lastCueSeq = 0;
+
+    // The final target stack contains only the top interactive layer. Use it for
+    // hover audio, not the rectangles painted underneath a dialog or popover.
+    void hoverCue(ClientClock::time_point now) {
+        if (style.hover && now - hoverAt >= 110ms) {
+            cue(Cue::Hover);
+            hoverAt = now;
+        }
+    }
+    void endFrame(UiRenderer& r, ClientSnapshot const& snap) {
+        auto const now = ClientClock::now();
+        auto& fx = frameFx;
+        int const popup = coverConsentOpen ? 3 : mapCoverOpen ? 2 : !dropdown.id.empty() ? 1 : 0;
+        auto const layer = static_cast<int>(dialog);
+        auto const page = reportsPage ? static_cast<int>(*reportsPage) : -1;
+        bool const changed = fx.screenId != static_cast<int>(screen) || fx.reportId != page ||
+                             fx.layerId != layer || fx.popup != popup ||
+                             fx.page != settingsPage || fx.settlement != settlementVisible();
+        if (changed) {
+            fx.screenId = static_cast<int>(screen);
+            fx.reportId = page;
+            fx.layerId = layer;
+            fx.popup = popup;
+            fx.page = settingsPage;
+            fx.settlement = settlementVisible();
+            fx.changed = now;
+            fx.down = {};
+            fx.over = {};
+        }
+        Rect hot{};
+        if (dropdown.id.empty()) for (auto it = targets.rbegin(); it != targets.rend(); ++it) {
+            if (!it->rect.contains(r.mouse)) continue;
+            if (!it->clickText) hot = it->rect;
+            break;
+        }
+        if (hot.x != fx.over.x || hot.y != fx.over.y || hot.w != fx.over.w || hot.h != fx.over.h) {
+            if (hot.w && !changed && (r.mouse.x != fx.pointer.x || r.mouse.y != fx.pointer.y))
+                hoverCue(now);
+            fx.entered = now;
+            fx.over = hot;
+        }
+        fx.pointer = r.mouse;
+        auto const seq = std::max(snap.roomFeedbackSeq,snap.purchaseResultSeq);
+        if (seq != lastCueSeq) {
+            lastCueSeq = seq;
+            bool const purchase = snap.purchaseResultSeq > snap.roomFeedbackSeq;
+            auto const when = purchase ? snap.purchaseResultReceived : snap.roomFeedbackReceived;
+            if (!changed && seq && now-when < 350ms) {
+                if (!boolean(purchase ? snap.purchaseResult : snap.roomFeedback,"ok")) cue(Cue::Error);
+                else if (purchase) cue(Cue::Confirm);
+            }
+        }
+        if (!style.motion) return;
+        auto const duration = style.motion == 2 ? 170.f : 75.f;
+        auto const remain = 1.f - std::chrono::duration<float,std::milli>(now-fx.changed).count()/duration;
+        if (remain > 0) {
+            r.flushText();
+            r.fill({0,0,r.width,r.height},{Back.r,Back.g,Back.b,remain*remain*(style.motion==2?.56f:.18f)});
+        }
+    }
+
     void resetState() {
+        frameFx = {};
+        lastCueSeq = 0;
+        face = {};
+        avatarDue = {};
         suppressedMouse.fill(false);
         waitingRosterBounds = mainListBounds = {};
         textFields.clear();
@@ -926,6 +1057,11 @@ struct ClientUiHost::Impl {
             if (i->rect.contains(p)) {
                 auto invoke = i->click;
                 auto place = i->clickText;
+                if (!place) {
+                    frameFx.down = p;
+                    frameFx.pressed = ClientClock::now();
+                    cue(i->sound);
+                }
                 if (!i->keepInput) blur();
                 targets.clear();
                 if (place) place(p);
@@ -943,7 +1079,7 @@ struct ClientUiHost::Impl {
         if (!down) {
             if (held && std::exchange(*held, false)) event.cancel();
             if (held) forwardedKeys[index] = false;
-            if (code == VK_TAB) tab = false;
+            if (code == shortcuts.key[Shortcuts::Scores]) tab = false;
             return;
         }
         if (modalInput()) {
@@ -956,6 +1092,11 @@ struct ClientUiHost::Impl {
             if ((!dropdown.id.empty() || !dropdownAnchors.empty()) && !viewportIsCurrent()) {
                 closeDropdown();
                 dropdownAnchors.clear();
+                return;
+            }
+            if (dialog == Dialog::Preferences && settingsPage == SettingsPage::Keys &&
+                listening != Shortcuts::Count && dropdown.id.empty() && !coverConsentOpen && !mapCoverOpen) {
+                if (!repeat) captureShortcut(code);
                 return;
             }
             if (dropdownKey(code, repeat)) return;
@@ -976,15 +1117,16 @@ struct ClientUiHost::Impl {
                     closeLedgerDetail();
                     return;
                 }
+                cue(Cue::Back);
                 if (!dismissSettlement()) closeModal();
             } else if (settlementVisible()) {
                 return;
-            } else if (code == VK_TAB && dialog == Dialog::None && focused == Input::None &&
+            } else if (code == shortcuts.key[Shortcuts::Scores] && dialog == Dialog::None && focused == Input::None &&
                        focusedDropdown.empty() && isInActiveMatch(*session.snapshot())) {
                 tab = true;
             } else if (code == VK_TAB && (!textFields.empty() || !dropdownAnchors.empty())) {
                 cycleModalFocus((GetKeyState(VK_SHIFT) & 0x8000) != 0);
-            } else if (code == 'G' && focused == Input::None && dialog == Dialog::None &&
+            } else if (code == shortcuts.key[Shortcuts::Workshop] && focused == Input::None && dialog == Dialog::None &&
                        (screen == Screen::WaitingHub || screen == Screen::HostConsole)) {
                 auto const snap = session.snapshot();
                 if (isRespawnLocked(*snap)) openWaitingGunsmith(*snap);
@@ -1015,7 +1157,7 @@ struct ClientUiHost::Impl {
             event.cancel();
             return;
         }
-        bool const shortcut = code == VK_TAB || code == 'H' || code == 'G';
+        bool const shortcut = std::ranges::find(shortcuts.key, code) != shortcuts.key.end();
         bool const inspecting = inspectState == InspectState::Active && !visible;
         if ((shortcut || (inspecting && code == VK_ESCAPE)) && !(held && forwardedKeys[index]) && enabled &&
             ClientClock::now() - lastHudFrame < 250ms) {
@@ -1026,12 +1168,12 @@ struct ClientUiHost::Impl {
                 event.cancel();
                 if (held) *held = true;
                 bool const inMatch = isInActiveMatch(*snap), deployLocked = isRespawnLocked(*snap);
-                if (code == VK_TAB) {
+                if (code == shortcuts.key[Shortcuts::Scores]) {
                     tab = true;
-                } else if (code == 'G' && (!inMatch || deployLocked)) {
+                } else if (code == shortcuts.key[Shortcuts::Workshop] && (!inMatch || deployLocked)) {
                     if (deployLocked && !inspecting) openWaitingGunsmith(*snap);
                     else setScreen(Screen::Gunsmith);
-                } else if (code == 'H' && !inMatch && !deployLocked) {
+                } else if (code == shortcuts.key[Shortcuts::Hub] && !inMatch && !deployLocked) {
                     setScreen(Screen::PlayerHub);
                 } else if (code == VK_ESCAPE) {
                     stopInspect();
@@ -1043,13 +1185,15 @@ struct ClientUiHost::Impl {
         if (held) forwardedKeys[index] = true;
     }
     template <class F, class Draw>
-    void button(Rect b, F&& click, bool can, Draw&& draw) {
+    void button(Rect b, F&& click, bool can, Draw&& draw, Cue sound = Cue::Tap) {
         draw();
-        if (can) targets.push_back({b, std::forward<F>(click), false});
+        if (can) targets.push_back({b, std::forward<F>(click), false, {}, sound});
     }
     template <class F>
     void button(UiRenderer& r, Rect b, std::string_view label, F&& click, bool can = true, Color tint = Cyan) {
-        button(b, std::forward<F>(click), can, [&] { r.drawButton(b, label, can, tint); });
+        auto sound = label == "返回" || label == "取消" || label == "×" ? Cue::Back :
+                     label == "确认" || label == "准备" || label == "完成" ? Cue::Confirm : Cue::Tap;
+        button(b, std::forward<F>(click), can, [&] { r.drawButton(b, label, can, tint); }, sound);
     }
     template <class F> void tabButton(UiRenderer& r, Rect b, std::string_view label, bool active, F&& click) {
         r.drawTab(b, label, active);
@@ -1188,6 +1332,7 @@ void ClientUiHost::Impl::drawDialog(UiRenderer& r, ClientSnapshot const& s) {
         ~DrawingDialog() { active = false; }
     } drawingScope{drawingDialog};
     drawingDialog = true;
+    if (dropdown.id.empty() && !mapCoverOpen && !coverConsentOpen) r.mouse = r.pointer;
     popupScroll.clear();
     targets.clear();
     textFields.clear();
@@ -1502,9 +1647,16 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
     validateMapCover(s);
     visible = s.accepted && (screen != Screen::CloseAll || settlement);
     mouseOwnership(visible);
-    if (!visible || !foregroundInputWindow()) { closeDropdown(); clearCoverLayers(); blur(); }
+    if (!visible || !foregroundInputWindow()) {
+        closeDropdown();
+        clearCoverLayers();
+        blur();
+        listening = Shortcuts::Count;
+        bindingHint.clear();
+    }
     releaseKeyboard();
     auto const gui = viewportGuiScale;
+    combatAudio.consume(s,prefs.combat);
     bool const scoreboardOverModal = !settlement && visible && inMatch && tab && s.hudActive &&
                                     s.hud.phase >= net::HudPhase::Countdown;
     if (!settlement) {
@@ -1512,11 +1664,12 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         auto const hudLogical = std::min({hudScale, size.x / 375.f, size.y / 225.f});
         UiRenderer frame(event.uiRenderContext(), *font, icons, size.x, size.y, gui, {}, hudLogical);
         if (!visible && inspectState == InspectState::Active && (!inMatch || !tab))
-            hud.drawInspect(frame, inspectGunName, inspectAllowModify);
+            hud.drawInspect(frame, inspectGunName, inspectAllowModify, shortcuts.name(Shortcuts::Workshop));
         else {
             auto framePrefs = prefs;
+            framePrefs.motion = style.motion;
             // Fullscreen companion pages are opaque. Any opt-in HUD summary is painted
-            // in the shell header, not behind the controls. Tab still shows full scores.
+            // in the shell header, not behind the controls. The scoreboard shortcut still shows full scores.
             framePrefs.overlayWithModal = false;
             hud.draw(frame, s, framePrefs, visible && !scoreboardOverModal, tab);
         }
@@ -1531,6 +1684,7 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
     waitingRosterBounds = {};
     gunsmithStatsBounds = {};
     if (!visible || scoreboardOverModal) {
+        frameFx = {};
         blur();
         releaseKeyboard();
         return;
@@ -1540,10 +1694,19 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
     panelScale = std::min({std::max(1.f, 1.6f / gui), size.x / 330.f, size.y / 380.f});
     UiRenderer r(event.uiRenderContext(), *font, icons, size.x, size.y, gui,
                  cursorPoint(gui, viewportSize.x, viewportSize.y), panelScale, TextPolicy::Menu);
+    auto const age = [](auto t) {
+        return std::chrono::duration<float,std::milli>(ClientClock::now()-t).count();
+    };
+    r.interaction = {frameFx.over.w ? frameFx.pointer : Point{}, frameFx.down,
+                     age(frameFx.entered), style.motion ? std::max(0.f,1.f-age(frameFx.pressed)/96.f) : 0.f,
+                     style.motion == 2};
     listLimit = 0;
+    if (!dropdown.id.empty() || mapCoverOpen || coverConsentOpen || (!settlement && dialog != Dialog::None))
+        r.mouse = {};
     if (settlement) {
         drawSettlement(r, s);
         finishPopupLayers(r);
+        endFrame(r,s);
         return;
     }
     if (coverPrivacyInvalid && !coverPrivacyNoticeShown && dialog == Dialog::None) {
@@ -1556,6 +1719,7 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         r.flushText();
         drawDialog(r, s);
         finishPopupLayers(r);
+        endFrame(r,s);
         return;
     }
     if (buildCancelling) {
@@ -1601,10 +1765,12 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         drawDialog(r, s);
     }
     if (!mapCoverOpen && !coverConsentOpen && dropdown.id.empty()) {
-        auto const hint = deployLocked && waitingScreen ? "选择出战方案后立即复活  ·  Tab 战绩板"
-                          : inMatch || deployLocked ? "Tab 战绩板"
-                          : showTeamPicker(s) && waitingScreen ? "先选阵营，再确认  ·  ESC 关闭"
-                                                              : "H 玩家中心    G 枪匠台    ESC 关闭";
+        auto const hint = inMatch || deployLocked
+            ? std::format("{}{} 战绩板", deployLocked && waitingScreen ? "选择出战方案后立即复活  ·  " : "",
+                          shortcuts.name(Shortcuts::Scores))
+            : showTeamPicker(s) && waitingScreen ? std::string("先选阵营，再确认  ·  ESC 关闭")
+            : std::format("{} 玩家中心    {} 枪匠台    ESC 关闭",
+                          shortcuts.name(Shortcuts::Hub), shortcuts.name(Shortcuts::Workshop));
         r.fill({a.x, r.height - 16, a.w, 1}, Line);
         auto const footerWidth = offerCoverConsent ? a.w - 115.f : a.w;
         Rect const footer{a.x, r.height - 15, footerWidth, 14};
@@ -1615,6 +1781,7 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         else if (!drawTransientFeedback(r, footer, s) && dialog == Dialog::None) r.text(footer, hint, Muted, .90f);
     }
     finishPopupLayers(r);
+    endFrame(r,s);
     startKeyboard(*ci);
 }
 
@@ -1625,7 +1792,9 @@ bool ClientUiHost::enable(std::filesystem::path const& modDir) {
     std::lock_guard lock(m->mutex);
     if (m->enabled) return true;
     m->icons.load(modDir);
+    m->audio.load(modDir);
     m->loadPreferences(modDir);
+    m->combatAudio.load(modDir);
     // Apply the persisted disk budget before ClientEntry starts the cover cache session.
     bedrockops::covers::coverCache().setDiskBudgetMiB(m->coverCacheMiB);
     m->applyCoverPreferences();
@@ -1650,6 +1819,8 @@ void ClientUiHost::disable() {
         textHost.store(nullptr);
         blockMouseGrab.store(false, std::memory_order_release);
         m->resetState();
+        m->audio.close();
+        m->combatAudio.close();
         m->icons.clear();
         m->preferencesPath.clear();
         m->suppressedKeys.fill(false);
@@ -1663,6 +1834,14 @@ void ClientUiHost::disable() {
             bus.removeListener(*listener);
             listener->reset();
         }
+}
+void ClientUiHost::tickAvatar() {
+    std::lock_guard lock(m->mutex);
+    auto const now = ClientClock::now();
+    if (!m->enabled || !m->style.avatar || now < m->avatarDue) return;
+    m->avatarDue = now + 1s;
+    auto ci = ll::service::bedrock::getClientInstance();
+    m->face.sample(ci ? ci->getLocalPlayer() : nullptr, m->style.outer);
 }
 void ClientUiHost::reset() {
     std::lock_guard lock(m->mutex);

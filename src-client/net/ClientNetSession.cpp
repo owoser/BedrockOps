@@ -146,6 +146,7 @@ struct ClientNetSession::Impl {
     bool enabled = false, tacz = false, rejected = false;
     std::string version;
     std::string nonceRoot;
+    std::uint64_t combatSerial = 0;
     std::uint64_t nonceSeq = 0, screenRevision = 0, gunsmithRevision = 0, hostRevision = 0, feedbackSeq = 0;
     std::uint32_t seq = 0, lastPong = 0;
     std::array<std::pair<std::uint32_t, std::int64_t>, 16> probes{};
@@ -193,6 +194,7 @@ struct ClientNetSession::Impl {
                         if (coverPeer) impl.receiveCoverState(kind, packet.payloadJson);
                         return; // Streaming never invalidates/copies the normal UI snapshot.
                     }
+                    if (kind == net::RoomSyncKind::CombatFeedback && impl.coverSenderSubId != packet.mSenderSubId) return;
                     impl.receive(packet, coverPeer);
                 } else {
                     impl.receive(packet);
@@ -481,6 +483,32 @@ struct ClientNetSession::Impl {
         return std::nullopt;
     }
 
+    void publishCombat(CombatEvent e) {
+        if (!state.accepted || state.hud.phase != net::HudPhase::InGame || state.hud.spectator) return;
+        auto& events = state.combat;
+        e.received = ClientClock::now();
+        e.serial = ++combatSerial;
+        if (!e.assist) state.hit = {e.headshot, e.kill, e.received};
+        if (e.kill) {
+            e.chain = 1;
+            for (auto it = events.rbegin(); it != events.rend(); ++it) {
+                if (e.received - it->received > 3s) break;
+                if (it->kill) { e.chain = std::min(9999, it->chain + 1); break; }
+            }
+        }
+        // Coalesce a burst only within the same target life. Never add an assist's historical damage twice.
+        if (e.target) {
+            for (auto it = events.begin(); it != events.end(); ++it) {
+                if (it->kill || it->assist || it->target != e.target || it->life != e.life) continue;
+                if (e.received - it->received <= 2s) e.damage += it->damage;
+                events.erase(it);
+                break;
+            }
+        }
+        if (events.size() >= 48) events.pop_front();
+        events.push_back(e);
+    }
+
     void receive(net::RoomStateSyncPacket const& packet, bool coverPeer) {
         if (!net::isValidRoomSync(packet.syncKind)) return;
         auto parsed = parse(packet.payloadJson);
@@ -490,6 +518,29 @@ struct ClientNetSession::Impl {
                           kind == net::RoomSyncKind::HostConfigSnapshot || kind == net::RoomSyncKind::LobbySummary ||
                           kind == net::RoomSyncKind::AdminSnapshot)) updateServerHttpPolicy(parsed);
         switch (kind) {
+        case net::RoomSyncKind::CombatFeedback: {
+            if (!(state.serverCapabilities & net::CapabilityFlags::kCombatFeedback) || !parsed.is_object() ||
+                matchIdOf(parsed) <= 0 || matchIdOf(parsed) != matchIdOf(state.hud.objective)) return;
+            try {
+                CombatEvent e;
+                e.target = parsed.at("target").get<uint64_t>();
+                e.life = parsed.at("life").get<uint64_t>();
+                e.damage = parsed.value("damage", 0.f);
+                e.distance = parsed.value("distance", 0.f);
+                e.kill = parsed.value("kill", false);
+                e.assist = parsed.value("assist", false);
+                e.headshot = parsed.value("head", false);
+                e.score = parsed.value("score", 0);
+                e.stopped = parsed.value("stopped", 0);
+                e.first = parsed.value("first", false);
+                e.revenge = parsed.value("revenge", false);
+                if (!e.target || !std::isfinite(e.damage) || e.damage < 0 || e.damage > 1e7f ||
+                    !std::isfinite(e.distance) || e.distance < 0 || e.distance > 1e8f ||
+                    (e.assist && e.kill) || (!e.assist && !e.kill && e.damage == 0)) return;
+                publishCombat(e);
+            } catch (Json::exception const&) { return; }
+            break;
+        }
         case net::RoomSyncKind::RoomList:
             state.rooms = std::move(parsed);
             break;
@@ -582,6 +633,11 @@ struct ClientNetSession::Impl {
             if (state.scoreboard.roomCode != packet.roomCode || packet.roomCode.empty()) state.scoreboard = {};
         }
         auto data = parse(packet.objectiveJson);
+        if (!hasMatchHud(phase) || packet.roomCode != state.hud.roomCode ||
+            matchIdOf(data) != matchIdOf(state.hud.objective) || phase == net::HudPhase::Countdown) {
+            state.combat.clear();
+            state.hit = {};
+        }
         auto const previousPhase = state.hud.phase;
         auto const previousRoomCode = state.hud.roomCode;
         state.hud = {phase,
@@ -644,7 +700,12 @@ struct ClientNetSession::Impl {
 
     void receive(net::HitMarkerEventPacket const& packet) {
         if (state.hud.phase != net::HudPhase::InGame || state.hud.spectator) return;
-        state.hit = {packet.isHeadshot, packet.isKill, ClientClock::now()};
+        if (!std::isfinite(packet.damage) || packet.damage < 0 || packet.damage > 1e7f) return;
+        CombatEvent e;
+        e.damage = packet.damage;
+        e.headshot = packet.isHeadshot;
+        e.kill = packet.isKill;
+        publishCombat(e);
     }
 
     template <typename Packet, typename Action> bool send(Action action, Json payload) {
@@ -787,6 +848,11 @@ void ClientNetSession::tick() {
             m->state.feed.pop_front();
             m->published.reset();
         }
+        // Five kills spaced three seconds apart can still be part of the visible chain.
+        while (!m->state.combat.empty() && now - m->state.combat.front().received > 15s) {
+            m->state.combat.pop_front();
+            m->published.reset();
+        }
         if (m->state.hit.received != ClientClock::time_point{} && now - m->state.hit.received >= 150ms) {
             m->state.hit = {};
             m->published.reset();
@@ -803,7 +869,7 @@ void ClientNetSession::tick() {
             hello->protocolVersion = net::kProtocolVersion;
             hello->capabilityFlags =
                 net::CapabilityFlags::kUiNative | net::CapabilityFlags::kFpsHud | net::CapabilityFlags::kRttProbe |
-                net::CapabilityFlags::kMapPresentation;
+                net::CapabilityFlags::kMapPresentation | net::CapabilityFlags::kCombatFeedback;
             if (m->tacz) hello->capabilityFlags |= net::CapabilityFlags::kTaczSdk;
             m->nextHello = now + 1s;
         } else if (canPing && m->state.accepted && (m->state.serverCapabilities & net::CapabilityFlags::kRttProbe) &&

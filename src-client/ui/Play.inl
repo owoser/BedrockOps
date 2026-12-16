@@ -1372,7 +1372,7 @@ void ClientUiHost::Impl::shop(UiRenderer& r, Rect a, ClientSnapshot const& s) {
             float const artW = std::clamp(b.w * .21f, 50.f, 116.f), textX = b.x + artW + 13.f;
             float const textW = b.x + b.w - textX - 5.f;
             auto const tint = isOwned ? Green : missing ? Red : Cyan;
-            r.drawCard(b, b.contains(r.mouse));
+            r.interactiveCard(b);
             r.fill({b.x, b.y + 1.f, 2.f, b.h - 2.f}, tint);
             Rect const art{b.x + 6.f, b.y + 5.f, artW, b.h - 10.f};
             r.fill(art, Back);
@@ -1491,7 +1491,7 @@ void ClientUiHost::Impl::supply(UiRenderer& r, Rect a, ClientSnapshot const& s) 
         auto const remaining = integer(item, "activeMatchesRemaining"), duration = integer(item, "durationMatches");
         auto const quantity = integer<std::int64_t>(item, "quantity");
         auto const active = supplies && remaining > 0;
-        r.drawCard(b, b.contains(r.mouse));
+        r.interactiveCard(b);
         r.fill({b.x, b.y + 1.f, 2.f, b.h - 2.f}, active ? Green : Cyan);
         auto const fallback = categoryIcon(category, supplies ? "ui_supply_crate.png" : "ui_gunsmith.png");
         float const artW = std::clamp(b.w * .15f, 39.f, 80.f);

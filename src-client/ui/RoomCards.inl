@@ -40,8 +40,7 @@ void playPrimary(UiRenderer& r, Rect b, std::string_view label, bool enabled) {
         r.drawButton(b, label, false, Amber);
         return;
     }
-    r.fill(b, b.contains(r.mouse) ? Color{1.f, .85f, .56f} : Amber);
-    r.text({b.x + 3.f, b.y, b.w - 6.f, b.h}, label, Back, 1.f, Align::Center);
+    r.primary(b, label, false);
 }
 
 std::string playMapFacts(Json const& map, int limit) {
@@ -96,7 +95,7 @@ void ClientUiHost::Impl::drawRoomLobbyActions(UiRenderer& r, Rect a, ClientSnaps
         createSearch.clear();
         createMapOffset = 0;
         dialog = Dialog::Create;
-    }, canCreate, [&] { playPrimary(r, createButton, "创建房间", canCreate); });
+    }, canCreate, [&] { playPrimary(r, createButton, "创建房间", canCreate); }, Cue::Confirm);
 }
 
 void ClientUiHost::Impl::roomLobby(UiRenderer& r, Rect a, ClientSnapshot const& s) {
@@ -238,10 +237,11 @@ void ClientUiHost::Impl::roomLobby(UiRenderer& r, Rect a, ClientSnapshot const& 
                 pendingJoinCode = code;
                 dialog = Dialog::RoomDetails;
             }, enabled, [&] {
-                auto const hover = enabled && dialog == Dialog::None && b.contains(r.mouse);
+                float const hover = enabled && dialog == Dialog::None ? r.hover(b) : 0.f;
                 auto const presentation = mapPresentation(MapScope::Room, code, playMapRevision(v));
-                r.fill(b, hover ? Cyan : Line);
-                auto const image = b.inset(hover ? 2.f : 1.f);
+                r.fill(b, Line);
+                if (hover > 0) r.fill(b, {Cyan.r, Cyan.g, Cyan.b, hover});
+                auto const image = b.inset(1.f + hover);
                 r.fill(image, Panel);
                 drawMapCover(r, image, presentation, CoverFit::Card);
                 auto const pad = 5.f;
@@ -380,7 +380,7 @@ void ClientUiHost::Impl::drawRoomDetails(UiRenderer& r, ClientSnapshot const& s)
     Rect const joinButton{bx, foot, joinW, 20.f};
     auto const joinLabel = joinable ? "加入房间" : players >= maxPlayers ? "已满员" : "暂不可加入";
     button(joinButton, [act] { act(false); }, canAct && joinable,
-           [&] { playPrimary(r, joinButton, joinLabel, canAct && joinable); });
+           [&] { playPrimary(r, joinButton, joinLabel, canAct && joinable); }, Cue::Confirm);
     if (playWatchable(v)) {
         bx -= watchW + gap;
         button(r, {bx, foot, watchW, 20.f}, "观战", [act] { act(true); }, canAct, Cyan);

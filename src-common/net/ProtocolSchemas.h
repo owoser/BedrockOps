@@ -61,10 +61,11 @@ enum class RoomSyncKind : std::uint8_t {
     PlayerCenter       = 6,
     MapPresentation    = 7,
     LocalCoverChunk    = 8,
+    CombatFeedback     = 9, // Private, negotiated, server-to-player only.
 };
 
 [[nodiscard]] constexpr bool isValidRoomSync(std::uint8_t kind) noexcept {
-    return kind <= static_cast<std::uint8_t>(RoomSyncKind::LocalCoverChunk);
+    return kind <= static_cast<std::uint8_t>(RoomSyncKind::CombatFeedback);
 }
 
 // JSON carried in the existing RoomAction/RoomStateSync envelopes. Settlement is push-only.

@@ -71,7 +71,7 @@ bool ClientEntry::enable() {
         mUi.reset();
         ClientTaczGateway::getInstance().clearPackCache();
     });
-    mTickListener = bus.emplaceListener<ll::event::world::ClientLevelTickEvent>([this](auto&) { mSession.tick(); });
+    mTickListener = bus.emplaceListener<ll::event::world::ClientLevelTickEvent>([this](auto&) { mSession.tick(); mUi.tickAvatar(); });
     mEnabled = true;
     if (auto ci = ll::service::bedrock::getClientInstance(); ci && ci->getLocalPlayer()) join();
     mSelf.getLogger().info("BedrockOps (client) enabled");

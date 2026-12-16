@@ -8,6 +8,8 @@
 2. 在 LeviLauncher 中选择 Windows x64 的基岩版实例，按[版本与依赖](../compatibility.md)核对游戏和 LeviLamina。
 3. 关闭该实例的游戏进程，安装对应的 URDE 与 TaCZ-Bedrock 客户端，确认前置能够加载。
 
+客户端使用 Windows 自带的 XAudio2 播放菜单音效，头像从本机游戏中读取。两项功能均无需额外安装模组。更新时请保留安装包里的 `resources/client/branding` 和 `resources/client/sounds` 目录。
+
 ## 导入模组
 
 1. 在 [GitHub Releases](https://github.com/owoser/BedrockOps/releases) 查看匹配构建。发布后，客户端文件名形如 `BedrockOps-client-v<完整版本>.mcmod`。如果列表没有对应版本，请联系服主确认分发渠道。GitHub 自动生成的 Source code 压缩包不能直接导入。

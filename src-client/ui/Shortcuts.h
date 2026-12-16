@@ -1,0 +1,37 @@
+#pragma once
+
+#include <array>
+#include <string>
+#include <string_view>
+
+namespace gamemod_tacz::client::ui {
+struct Shortcuts {
+    enum Action { Hub, Workshop, Scores, Count };
+    static constexpr std::array<std::string_view, Count> labels{"玩家中心", "枪匠台", "计分板"};
+    static constexpr int tabCode = 9;
+    std::array<int, Count> key{'H', 'G', tabCode};
+
+    // The LL event carries a Windows virtual key, independent of keyboard text input.
+    static constexpr bool allowed(int code, Action action) {
+        if (code == tabCode) return action == Scores;
+        if (code >= 0x70 && code <= 0x7b) return true; // F1–F12
+        if (code >= 0x60 && code <= 0x69) return true; // numeric keypad
+        if (code < 'A' || code > 'Z') return false;
+        return std::string_view("WASDEQTZ").find(static_cast<char>(code)) == std::string_view::npos;
+    }
+    constexpr bool valid() const {
+        for (int i = 0; i < Count; ++i) {
+            if (!allowed(key[i], static_cast<Action>(i))) return false;
+            for (int j = 0; j < i; ++j) if (key[i] == key[j]) return false;
+        }
+        return true;
+    }
+    std::string name(Action action) const {
+        int const code = key[action];
+        if (code == tabCode) return "Tab";
+        if (code >= 0x70) return "F" + std::to_string(code - 0x6f);
+        if (code >= 0x60) return "Num" + std::to_string(code - 0x60);
+        return std::string(1, static_cast<char>(code));
+    }
+};
+} // namespace gamemod_tacz::client::ui

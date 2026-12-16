@@ -40,6 +40,15 @@ struct ScoreboardSnapshot {
     std::vector<net::ScoreboardRowDto> rows;
 };
 
+struct CombatEvent {
+    std::uint64_t serial{}, target{}, life{};
+    float damage{}, distance{};
+    int score{}, stopped{}, chain{};
+    bool kill{}, assist{}, headshot{}, first{}, revenge{};
+    ClientClock::time_point received{};
+    bool longshot() const { return kill && distance >= 40.f; }
+};
+
 struct HitMarker {
     bool headshot = false, kill = false;
     ClientClock::time_point received{};
@@ -75,6 +84,7 @@ struct ClientSnapshot {
     std::deque<KillFeedLine> feed;
     ScoreboardSnapshot scoreboard;
     HitMarker hit;
+    std::deque<CombatEvent> combat;
     std::uint64_t connectionEpoch = 0;
     std::map<std::string, PlayerCenterAnswer, std::less<>> playerCenter;
     PlayerCenterSettlement settlement;

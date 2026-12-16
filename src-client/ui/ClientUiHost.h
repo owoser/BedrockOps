@@ -15,6 +15,7 @@ class ClientUiHost {
     void disable();
     // Clear session-bound screens and input state; local HUD preferences persist.
     void reset();
+    void tickAvatar();
 
     // Bridge for UIScene::$handleTextChar; takes only native text and identity.
     bool handleText(void const* scene, std::string const& utf8);

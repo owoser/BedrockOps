@@ -60,7 +60,7 @@ bool ClientUiHost::Impl::drawMapCover(UiRenderer& r, Rect box, Json const& prese
             if (pixels) {
                 loaded = r.coverImage(box, pixels->pngPath,
                                       {static_cast<float>(pixels->width), static_cast<float>(pixels->height)},
-                                      fit != CoverFit::Full, fit == CoverFit::Card && box.contains(r.mouse) ? 1.045f : 1.f);
+                                      fit != CoverFit::Full, fit == CoverFit::Card && r.interaction.animate ? 1.f + .045f * r.hover(box) : 1.f);
             }
             if (history) reason = "没有此对局封面的本机缓存";
             else {
@@ -227,6 +227,7 @@ void ClientUiHost::Impl::drawCoverLayer(UiRenderer& r) {
 }
 
 void ClientUiHost::Impl::finishPopupLayers(UiRenderer& r) {
+    r.mouse = r.pointer;
     if (focused != Input::None && (!editingInput() ||
         std::ranges::find(textFields, focused, &std::pair<Input, Rect>::first) == textFields.end())) blur();
     if (mapCoverOpen || coverConsentOpen) {

@@ -130,7 +130,7 @@ std::string_view IconPaths::raw(std::string_view name) const {
 
 UiRenderer::UiRenderer(MinecraftUIRenderContext& context, Font& font, IconPaths const& icons, float w, float h,
                        float scale, Point pointer, float logical, TextPolicy textPolicy)
-    : width(w / logical), height(h / logical), mouse{pointer.x / logical, pointer.y / logical}, mContext(context),
+    : width(w / logical), height(h / logical), pointer{pointer.x / logical, pointer.y / logical}, mouse(this->pointer), mContext(context),
       mFont(font), mIcons(icons), mScale(std::max(1.0f, scale)), mLogicalScale(logical), mTextPolicy(textPolicy) {
     ++frameDepth;
 }
@@ -374,6 +374,43 @@ bool UiRenderer::image(Rect r, std::filesystem::path const& filePath, Color tint
     mContext.flushImages(mce::Color{tint.r, tint.g, tint.b, 1.f}, tint.a, material);
     return true;
 }
+bool UiRenderer::surface(Rect box, std::string_view name, Color tint) {
+    auto const raw = mIcons.raw(name);
+    return !raw.empty() && image(box, std::filesystem::path(std::u8string(raw.begin(), raw.end())), tint, false, false, {1,1});
+}
+float UiRenderer::hover(Rect b) const {
+    if (!b.contains(mouse)) return 0;
+    if (!interaction.animate) return 1;
+    if (!b.contains(interaction.over)) return 0;
+    float const remaining = 1.f - std::clamp(interaction.hoverMs / 110.f, 0.f, 1.f);
+    return 1.f - remaining * remaining;
+}
+void UiRenderer::primary(Rect b, std::string_view label, bool arrow) {
+    float const hot = hover(b);
+    float const pressed = b.contains(interaction.down) ? interaction.press : 0;
+    float const light = 1.f - .16f*pressed;
+    if (!surface(b, "action.png", {light,light,light})) fill(b, Amber);
+    if (hot > 0) fill({b.x, b.y, b.w, 1}, {1, .90f, .67f, .75f*hot});
+    if (interaction.animate && hot > 0 && interaction.hoverMs < 320.f) {
+        // Sweep stays inside the bevel and does not displace the hit rectangle.
+        auto const t = interaction.hoverMs / 320.f;
+        for (int i = 0; i < 12; ++i) {
+            float const left = (t*1.4f - .36f + i*.024f)*b.w;
+            float const x = std::max(0.f,left);
+            float const w = std::min(b.w-5.f,left+b.w*.024f)-x;
+            if (w > 0) fill({b.x+x,b.y+1,w,b.h-3},{1,1,1,.22f*(1.f-std::abs(i-5.5f)/6.f)});
+        }
+    }
+    auto const pad = arrow ? 11.f : 2.f;
+    Rect line{b.x+pad,b.y+pressed,b.w-pad-(arrow?25.f:2.f),b.h};
+    auto const align = arrow ? Align::Left : Align::Center;
+    if (!arrow || label != "进入大厅" ||
+        !surface({line.x+1.f, line.y+(line.h-9.f)*.5f, 40.f, 9.f}, "enter.png"))
+        text(line, label, Back, arrow ? 1.16f : 1.f, align);
+    if (arrow) {
+        surface({b.x+b.w-23.f+2.f*hot,b.y+(b.h-13.f)*.5f+pressed,13,13},"advance.png");
+    }
+}
 void UiRenderer::drawPanel(Rect r, Color accent) {
     fill(r, Line);
     fill(r.inset(1), Panel);
@@ -383,12 +420,27 @@ void UiRenderer::drawCard(Rect r, bool selected) {
     fill(r, selected ? Cyan : Line);
     fill(r.inset(1), selected ? Color{.102f, .229f, .255f} : Card);
 }
+void UiRenderer::interactiveCard(Rect b) {
+    drawCard(b);
+    if (!b.contains(mouse)) return;
+    // A shop card can contain multiple separate controls. Keep its frame lit
+    // while the pointer crosses the gaps between those controls.
+    float const hot = interaction.animate && b.contains(interaction.over) ? hover(b) : 1.f;
+    fill(b, {Cyan.r, Cyan.g, Cyan.b, .10f * hot});
+    fill({b.x, b.y, b.w, 1.f}, {Cyan.r, Cyan.g, Cyan.b, .72f * hot});
+}
 void UiRenderer::drawButton(Rect r, std::string_view label, bool enabled, Color tint) {
-    bool const hot = enabled && r.contains(mouse);
-    fill(r, hot ? tint : Line);
-    fill(r.inset(1), hot ? Color{.105f, .26f, .29f} : enabled ? Card : Panel);
+    auto const hot = enabled ? hover(r) : 0.f;
+    float const press = enabled && r.contains(interaction.down) ? interaction.press : 0;
+    auto const mix = [](Color a, Color b, float k) {
+        return Color{std::lerp(a.r,b.r,k),std::lerp(a.g,b.g,k),std::lerp(a.b,b.b,k)};
+    };
+    fill(r, mix(Line, tint, hot));
+    fill(r.inset(.75f), enabled ? mix(Card, tint, .11f*hot + .09f*press) : Panel);
     auto const pad = std::min(3.f, r.w * .1f);
-    text({r.x + pad, r.y, r.w - 2 * pad, r.h}, label, enabled ? tint : Muted, .88f, Align::Center);
+    auto const neutral = tint.r == Cyan.r && tint.g == Cyan.g && tint.b == Cyan.b;
+    auto const ink = neutral ? mix(White, tint, hot) : tint;
+    text({r.x + pad, r.y+press, r.w - 2 * pad, r.h}, label, enabled ? ink : Muted, .88f, Align::Center);
 }
 void UiRenderer::drawTab(Rect r, std::string_view label, bool selected) {
     drawButton(r, label, true, selected ? Cyan : Muted);

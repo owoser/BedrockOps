@@ -6,6 +6,7 @@ const icons = {
   home: 'M3 10l9-7 9 7v11h-6v-7H9v7H3Z',
   box: 'M3 7l9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5m-9 5v10M8 4.3l9 5',
   monitor: 'M2 4h20v13H2ZM12 17v4m-5 0h10',
+  audio: 'M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8M19 5q6 7 0 14',
   server: 'M3 3h18v7H3ZM3 14h18v7H3ZM6 6.5h1m-1 11h1',
   arrow: 'M4 12h16m-7-7 7 7-7 7',
   settings: 'M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8ZM13 14h4v6h-4Z',
@@ -100,7 +101,7 @@ function copyButton(pre) {
   pre.append(button)
 }
 
-const navIcons = ['home','box','monitor','play','settings','server','key','settings','map','chart','log','help','chat']
+const navIcons = ['home','box','monitor','play','settings','audio','server','key','settings','map','chart','log','help','chat']
 function render(vm) {
   const article = $('.markdown-section')
   const home = vm.route.path === '/'
@@ -156,6 +157,10 @@ function layout(html, home) {
   article.innerHTML = html
   article.content.querySelectorAll('.routes a').forEach(link => {
     link.href = '#/' + link.getAttribute('href').replace(/\.md$/, '')
+  })
+  article.content.querySelectorAll('a[href*="BO-C1-example.zip"]').forEach(link => {
+    link.href = new URL('assets/BO-C1-example.zip', document.baseURI).href
+    link.download = 'BO-C1-example.zip'
   })
   // Keep screenshots readable as standard Markdown on GitHub, too.
   article.content.querySelectorAll('p > img[src*="assets/guide/"]:only-child').forEach(img => {

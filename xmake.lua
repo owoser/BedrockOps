@@ -19,7 +19,7 @@ add_requires("levilamina " .. llVersion, {configs = {target_type = targetType}})
 add_requires("levibuildscript")
 add_requires("nlohmann_json v3.12.0")
 -- Both sides validate PNG content. Only the server also uses miniz for SGPK.
-add_requires("miniz")
+add_requires("miniz", "stb 2025.03.14")
     -- Windows recipe uses Schannel; keep HTTPS support client-only and do not ship another DLL.
     add_requires("libcurl 8.21.0", {system = false, configs = {shared = false, libssh2 = false, zlib = false}})
 
@@ -98,7 +98,7 @@ rule("gamemod.modpacker")
             os.cp(path.join(os.projectdir(), "third_party", "curl", "COPYING"), path.join(licenses, "curl.txt"))
             local assetDir = path.join(outputdir, "resources", "client")
             os.mkdir(assetDir)
-            for _, folder in ipairs({"icons", "branding"}) do
+            for _, folder in ipairs({"icons", "branding", "sounds"}) do
                 local source = path.join(os.projectdir(), "resources", "client", folder)
                 if os.isdir(source) then
                     os.cp(source, path.join(assetDir, folder))
@@ -156,6 +156,6 @@ target("BedrockOps")
         add_includedirs("src-client")
         add_headerfiles("src-client/**.h")
         add_files("src-common/**.cpp", "src-client/**.cpp")
-        add_packages("libcurl", "miniz")
-        add_syslinks("ws2_32", "iphlpapi", "imm32", "gdi32", "user32")
+        add_packages("libcurl", "miniz", "stb")
+        add_syslinks("ws2_32", "iphlpapi", "imm32", "gdi32", "user32", "xaudio2", "shell32")
 target_end()

@@ -1,9 +1,8 @@
 // Native shell implementation; included by ClientUiHost.cpp after the view fragments.
 namespace {
-constexpr Color ShellHead{16.f / 255, 24.f / 255, 32.f / 255};
-constexpr Color ShellRail{13.f / 255, 24.f / 255, 32.f / 255};
-constexpr Color ShellSelected{22.f / 255, 53.f / 255, 62.f / 255};
-constexpr Color ShellDim{.33f, .50f, .58f};
+constexpr Color ShellHead = Back, ShellRail = Back;
+constexpr Color ShellSelected{.09f,.185f,.18f};
+constexpr Color ShellDim{.23f,.28f,.31f};
 constexpr float ShellTop = 33.f;
 
 int coverCacheBudget(Json const& prefs) {
@@ -56,7 +55,11 @@ std::string shellRatio(Json const& source, std::string_view key, bool percent = 
 } // namespace
 
 void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
+    combatAudio.selected.clear();
     preferencesPath = modDir / "config" / "client-ui.json";
+    style = {};
+    selectSettings(SettingsPage::General);
+    shortcuts = {};
     prefs = HudPreferences{};
     hudScale = 1.f;
     hudPreview = true;
@@ -91,6 +94,29 @@ void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
         }, false);
     auto const version = field(value, "schemaVersion");
     if (unrecognized || !version.is_number_integer() || version != 1) return;
+    Shortcuts saved;
+    saved.key = {integer(value,"keyHub",saved.key[Shortcuts::Hub]),
+                 integer(value,"keyWorkshop",saved.key[Shortcuts::Workshop]),
+                 integer(value,"keyScores",saved.key[Shortcuts::Scores])};
+    if (saved.valid()) shortcuts = saved;
+    combatAudio.selected = str(value,"combatPack");
+    if (combatAudio.selected.size()>128) combatAudio.selected.clear();
+    auto& combat = prefs.combat;
+    combat.sound = boolean(value,"combatSound",true);
+    combat.hits = boolean(value,"combatHits",true);
+    combat.kills = boolean(value,"combatKills",true);
+    combat.assists = boolean(value,"combatAssists",true);
+    combat.damage = boolean(value,"combatDamage",true);
+    combat.text = boolean(value,"combatText",true);
+    combat.icons = boolean(value,"combatIcons",true);
+    combat.chain = boolean(value,"combatChain",true);
+    combat.volume = std::clamp(integer(value,"combatVolume",70),0,100);
+    style.sound = boolean(value,"uiSound",true);
+    style.hover = boolean(value,"uiHoverSound",true);
+    style.avatar = boolean(value,"skinAvatar",true);
+    style.outer = boolean(value,"skinOuter",true);
+    style.volume = std::clamp(integer<int>(value,"uiVolume",65),0,100);
+    style.motion = std::clamp(integer<int>(value,"uiMotion",2),0,2);
     prefs.showPing = boolean(value, "showPing", true);
     prefs.pingRight = boolean(value, "pingRight");
     prefs.overlayWithModal = boolean(value, "overlayWithModal");
@@ -114,6 +140,15 @@ void ClientUiHost::Impl::storePreferences() {
             if (!out) return false;
             out << Json{{"schemaVersion", 1}, {"showPing", prefs.showPing}, {"pingRight", prefs.pingRight},
                         {"overlayWithModal", prefs.overlayWithModal}, {"hudScale", hudScale},
+                        {"keyHub",shortcuts.key[Shortcuts::Hub]},{"keyWorkshop",shortcuts.key[Shortcuts::Workshop]},
+                        {"keyScores",shortcuts.key[Shortcuts::Scores]},
+                        {"combatPack",combatAudio.selected},{"combatVolume",prefs.combat.volume},
+                        {"combatSound",prefs.combat.sound},{"combatHits",prefs.combat.hits},
+                        {"combatKills",prefs.combat.kills},{"combatAssists",prefs.combat.assists},
+                        {"combatDamage",prefs.combat.damage},{"combatText",prefs.combat.text},
+                        {"combatIcons",prefs.combat.icons},{"combatChain",prefs.combat.chain},
+                        {"uiSound",style.sound},{"uiHoverSound",style.hover},{"skinAvatar",style.avatar},
+                        {"skinOuter",style.outer},{"uiVolume",style.volume},{"uiMotion",style.motion},
                         {"hudPreview", hudPreview}, {"autoOpenSettlement", reportsAutoOpen},
                          {"remoteCoversDecided", remoteCoversDecided}, {"remoteCoversAllowed", remoteCoversAllowed},
                          {"httpCoversAllowed", httpCoversAllowed}, {"coverPrivacyInvalid", coverPrivacyInvalid},
@@ -139,7 +174,8 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
     r.fill({0, 0, r.width, ShellTop}, ShellHead);
     r.fill({0, ShellTop - 1, r.width, 1}, Line);
     r.artwork({7, 3, 31, 27}, "bo_mark.png");
-    r.text({43, 2, 103, 29}, "基岩行动", White, 1.26f);
+    r.text({43, 2, 103, 17}, "基岩行动", White, 1.26f);
+    r.text({43, 19, 103, 11}, "BEDROCK OPS", Muted, .72f);
 
     auto right = r.width - 6.f;
     if (canClose) {
@@ -156,7 +192,7 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
     if (rootNavigation) {
         Rect settings{right - 23, 6, 23, 21};
         button(settings, [this] { dismissDialog(); dialog = Dialog::Preferences; }, true, [&] {
-            r.drawCard(settings, settings.contains(r.mouse));
+            r.interactiveCard(settings);
             r.icon(settings.inset(4), "ui_settings.png", White, "·", true);
             r.offerTooltip(settings, "客户端设置");
         });
@@ -190,7 +226,7 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
                 if (screen != Screen::PlayerHub) setScreen(Screen::PlayerHub, false);
                 openReportsLedger(key);
             }, true, [&] {
-                if (b.contains(r.mouse)) r.fill(b, ShellSelected);
+                if (auto const hot = r.hover(b)) r.fill(b, {Cyan.r, Cyan.g, Cyan.b, .11f * hot});
                 r.icon({b.x + 3, b.y + 4, 13, 13}, currencyIcon(key), tint, "$", true);
                 r.money({b.x + 20, b.y, b.w - 23, b.h}, value, tint, 1.04f);
                 r.offerTooltip(b, std::string(currencyLabel(key)) + " · " + value + " · 查看收支流水");
@@ -236,7 +272,8 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
         r.fill({rail - 1, ShellTop, 1, r.height - ShellTop}, Line);
         auto const playerName = str(s.lobby, "playerName");
         Rect const avatar{narrow ? 6.f : 10.f, ShellTop + 7.f, narrow ? 21.f : 25.f, 25};
-        shellAvatar(r, avatar);
+        r.drawCard(avatar);
+        if (!style.avatar || !face.draw(r, avatar)) shellAvatar(r, avatar);
         r.offerTooltip(avatar, playerName.empty() ? "身份同步中" : playerName + " · 在线");
         if (!narrow) {
             r.text({avatar.x + avatar.w + 7, avatar.y, rail - avatar.x - avatar.w - 13, 13},
@@ -251,8 +288,8 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
                              Color tint = Cyan) {
             Rect const b{narrow ? 3.f : 6.f, y, rail - (narrow ? 7.f : 13.f), 22.f};
             button(b, std::move(action), true, [&] {
-                auto const hot = b.contains(r.mouse);
-                if (selected || hot) r.fill(b, selected ? ShellSelected : Panel);
+                auto const hot = r.hover(b);
+                if (selected || hot) r.fill(b, selected ? ShellSelected : Color{tint.r,tint.g,tint.b,.1f*hot});
                 if (selected) r.fill({b.x, b.y, 1.5f, b.h}, tint);
                 r.icon({b.x + (narrow ? 5.f : 7.f), b.y + 4, 14, 14}, glyph, selected || hot ? tint : Muted, "+", true);
                 if (!narrow) {
@@ -320,8 +357,9 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
                [this] { openLastMatchReport(); }, hasLast);
         rightAction -= 99.f;
     }
-    r.fill({shellX, ShellTop + 9.f, 2.f, 17.f}, Cyan);
-    r.text({shellX + 9.f, ShellTop + 4.f, std::max(0.f, rightAction - shellX - 9.f), 25.f},
+    if (screen == Screen::PlayerHub && !reportsPage && rightAction-shellX > 163.f)
+        r.text({shellX+81,ShellTop+5,78,24}, "OVERVIEW", Muted,.8f);
+    r.text({shellX, ShellTop + 4.f, std::max(0.f, rightAction - shellX - 9.f), 25.f},
            pageTitle, White, 1.32f);
     return body;
 }
@@ -329,32 +367,32 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
 void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& s) {
     float const heroH = std::clamp(a.h * .49f, 114.f, a.h - 128.f);
     Rect const hero{a.x, a.y, a.w, heroH};
-    r.drawPanel(hero);
+    r.fill(hero, Line);
     if (!r.artwork(hero.inset(1), hero.w / hero.h > 2.7f ? "bo_hero_wide.png" : "bo_hero_compact.png", true)) {
         r.fill(hero.inset(1), Panel);
         r.fill({hero.x + hero.w * .56f, hero.y + 1, hero.w * .44f - 1, hero.h - 2}, Card);
         r.artwork({hero.x + hero.w * .61f, hero.y + 10.f, hero.w * .33f, hero.h - 20}, "bo_mark.png");
     }
-    for (auto y : {hero.y + 8, hero.y + hero.h - 9}) {
-        r.fill({hero.x + hero.w - 19, y, 10, 1}, Cyan);
-        r.fill({hero.x + hero.w - 10, y == hero.y + 8 ? y : y - 8, 1, 9}, Cyan);
-    }
-    auto const x = hero.x + std::clamp(hero.w * .034f, 10.f, 24.f);
-    auto const y = hero.y + std::clamp((hero.h - 112.f) * .5f, 4.f, 38.f);
+    r.surface(hero.inset(1), "shade.png");
+    r.fill({hero.x+hero.w-18,hero.y+8,10,1}, Muted);
+    r.fill({hero.x+hero.w-9,hero.y+8,1,10}, Muted);
+    auto const x = hero.x + std::clamp(hero.w * .042f, 10.f, 24.f);
+    auto const y = hero.y + std::max(2.f,(hero.h - 110.f) * .5f);
     auto const labelW = std::min(hero.w - 22, std::max(192.f, hero.w * .51f));
     auto const& roomOverview = field(s.lobby, "roomOverview");
     auto const openRooms = shellNumber(roomOverview, "openRooms");
-    r.text({x, y + 3, labelW, 42}, "准备出击", White, 2.08f);
-    r.text({x, y + 54, labelW, 19}, std::format("{} 个公开房间  ·  {} 玩家在线", openRooms,
-                                               shellNumber(roomOverview, "playersOnline")), White);
-    Rect const deploy{x, y + 78, 96, 27};
+    r.fill({x,y+6,14,1}, Cyan);
+    r.text({x+19,y,labelW-19,13}, "BEDROCK OPS", Cyan,.82f);
+    auto const titleSize = hero.w >= 405.f ? 2.7f : 2.32f;
+    float const headline = hero.w >= 405.f ? 25.f : 21.f;
+    if (!r.surface({x, y+32.f-headline*.5f, headline*4.22f, headline}, "headline.png"))
+        r.text({x, y+14, labelW, 36}, "准备出击", White, titleSize);
+    r.text({x, y+51, labelW, 18}, std::format("{} 个公开房间  ·  {} 名玩家在线", openRooms,
+                                               shellNumber(roomOverview, "playersOnline")), White,.9f);
+    Rect const deploy{x, y+78, 96, 27};
     button(deploy, [this] { setScreen(Screen::RoomLobby); }, true, [&] {
-        auto const hot = deploy.contains(r.mouse);
-        auto const tint = hot ? Color{1.f, .85f, .56f} : Amber;
-        r.fill({deploy.x, deploy.y, deploy.w, deploy.h - 4}, tint);
-        r.fill({deploy.x, deploy.y + deploy.h - 4, deploy.w - 4, 4}, tint);
-        r.text(deploy, "进入大厅   ›", Back, 1.03f, Align::Center);
-    });
+        r.primary(deploy, "进入大厅", true);
+    }, Cue::Confirm);
     button(r, {deploy.x + deploy.w + 6, deploy.y, 70, deploy.h}, "房码加入", [this] {
         setScreen(Screen::RoomLobby);
         dialog = Dialog::JoinCode;
@@ -372,7 +410,7 @@ void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& 
     Rect const rec{a.x, below, recentW, belowH};
     Rect const svc{rec.x + rec.w + 8.f, below, a.w - rec.w - 8.f, belowH};
     const auto cap = [&](Rect b, std::string_view heading, std::string_view label, auto action) {
-        r.drawPanel(b, ShellDim);
+        r.fill(b, Panel);
         r.fill({b.x + 1, b.y + 24, b.w - 2, 1}, Line);
         r.text({b.x + 9, b.y + 1, b.w - (compact ? 59.f : 76.f), 23}, heading, White, 1.08f);
         auto const w = compact ? 41.f : 62.f;
@@ -389,7 +427,7 @@ void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& 
         r.text({rec.x + 8, rec.y + 30, rec.w - 16, 20}, state, failed ? Amber : Muted);
         auto const tick = std::chrono::duration_cast<std::chrono::milliseconds>(ClientClock::now().time_since_epoch()).count() / 320;
         if (!failed) {
-            for (int i = 0; i < 3; ++i) r.fill({rec.x + 8.f + 10.f * i, rec.y + 54, 7, 2}, i == tick % 3 ? Cyan : ShellDim);
+            for (int i = 0; i < 3; ++i) r.fill({rec.x + 8.f + 10.f * i, rec.y + 54, 7, 2}, !style.motion || i == tick % 3 ? Cyan : ShellDim);
         }
         button(r, {rec.x + 8, rec.y + 60, 52, 19}, "刷新", [this] { requestReportsOverview(); });
     } else if (recent.empty()) {
@@ -405,7 +443,7 @@ void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& 
             auto const tint = shellResultColor(result);
             Rect b{rec.x + 1, rec.y + 25.f + static_cast<float>(i) * rowH, rec.w - 2, rowH};
             button(b, [this, matchKey] { openMatchReport(matchKey); }, !matchKey.empty(), [&] {
-                if (b.contains(r.mouse)) r.fill(b, ShellSelected);
+                if (auto const hot = r.hover(b)) r.fill(b, {Cyan.r, Cyan.g, Cyan.b, .11f * hot});
                 r.fill({b.x, b.y + 5, 1.5f, b.h - 10}, tint);
                 if (i != 0) r.fill({b.x, b.y, b.w, 1}, Line);
                 auto const mode = str(match, "mode");
@@ -455,6 +493,8 @@ void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& 
             });
         }
     }
+    // A short, staggered reveal leaves the actual statistics and hit areas unchanged.
+    auto const elapsed = std::chrono::duration<float,std::milli>(ClientClock::now() - frameFx.changed).count();
     float const metricsW = (svc.w - 16) / 3.f;
     for (int i = 0; i < 3; ++i) {
         constexpr std::array keys{"kd", "winRate", "headshotRate"};
@@ -478,7 +518,11 @@ void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& 
             auto const result = item.is_string() ? item.get<std::string>() : str(item, "result");
             auto const tint = shellResultColor(result);
             Rect chip{svc.x + 8 + static_cast<float>(i) * stride, yLabel + 16, stride - 3, 17};
-            r.drawBadge(chip, result == "win" ? "胜" : result == "loss" ? "负" : result == "draw" ? "平" : "—", tint);
+            r.fill(chip,{tint.r,tint.g,tint.b,.10f});
+            auto const progress = style.motion == 2
+                ? std::clamp((elapsed - 24.f * static_cast<float>(i)) / 140.f, 0.f, 1.f) : 1.f;
+            r.fill({chip.x,chip.y+chip.h-1,chip.w*progress,1}, tint);
+            r.text(chip, result == "win" ? "胜" : result == "loss" ? "负" : result == "draw" ? "平" : "—", tint,.90f,Align::Center);
             r.offerTooltip(chip, shellResult(result));
         }
     }
@@ -494,12 +538,113 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
     constexpr float h = 306.f;
     auto const x = (r.width - w) * .5f, y = (r.height - h) * .5f;
     r.drawPanel({x, y, w, h}, Cyan);
-    r.text({x + 10, y + 5, w - 20, 20}, "客户端设置", White, 1.18f);
+    constexpr std::array tabs{"常规","快捷键","音效与外观","战斗反馈"};
+    auto const tabWidth = (w-20)/4;
+    for (int i=0; i<4; ++i) {
+        auto const page = static_cast<SettingsPage>(i);
+        button(r,{x+10+i*tabWidth,y+4,tabWidth-2,20},tabs[i],[this,page]{selectSettings(page);},
+               true,settingsPage==page ? Cyan : Muted);
+        if (page==settingsPage) r.fill({x+10+i*tabWidth,y+24,tabWidth-2,1},Cyan);
+    }
     auto const col = (w - 25.f) * .5f;
     auto const toggle = [&](float off, float top, std::string_view name, bool on, auto change) {
         button(r, {x + 10 + off, y + top, col, 21}, std::string(name) + (on ? "：开启" : "：关闭"),
                [this, change] { change(); storePreferences(); }, true, on ? Cyan : Muted);
     };
+    auto const second = x+15+col;
+    auto const keys = settingsPage == SettingsPage::Keys;
+    auto const effects = settingsPage == SettingsPage::Effects;
+    if (settingsPage == SettingsPage::Combat) {
+        auto const& c = prefs.combat;
+        auto const step = [this](int dir){combatAudio.step(dir);storePreferences();};
+        button(r,{x+10,y+32,24,24},"‹",[step]{step(-1);});
+        r.text({x+38,y+32,w-76,24},combatAudio.title,White,1.1f,Align::Center);
+        button(r,{x+w-34,y+32,24,24},"›",[step]{step(1);});
+        r.text({x+10,y+58,w-20,16},combatAudio.status,Muted,.87f,Align::Center);
+        button(r,{x+10,y+79,col,21},"打开音效包目录",[this]{combatAudio.openFolder();});
+        button(r,{second,y+79,col,21},"重新加载",[this]{combatAudio.reload();});
+        toggle(0,110,"战斗音效",c.sound,[this]{prefs.combat.sound=!prefs.combat.sound;});
+        auto const volume = [this](int delta) {
+            prefs.combat.volume=std::clamp(prefs.combat.volume+delta,0,100);
+            storePreferences();
+        };
+        button(r,{second,y+110,22,21},"−",[volume]{volume(-5);},c.volume>0);
+        r.text({second+24,y+110,col-48,21},std::format("音量 {}%",c.volume),White,1,Align::Center);
+        button(r,{second+col-22,y+110,22,21},"+",[volume]{volume(5);},c.volume<100);
+        toggle(0,137,"命中音效",c.hits,[this]{prefs.combat.hits=!prefs.combat.hits;});
+        toggle(col+5,137,"击杀音效",c.kills,[this]{prefs.combat.kills=!prefs.combat.kills;});
+        toggle(0,164,"助攻音效",c.assists,[this]{prefs.combat.assists=!prefs.combat.assists;});
+        toggle(col+5,164,"伤害数字",c.damage,[this]{prefs.combat.damage=!prefs.combat.damage;});
+        toggle(0,191,"得分与文案",c.text,[this]{prefs.combat.text=!prefs.combat.text;});
+        toggle(col+5,191,"击杀图标",c.icons,[this]{prefs.combat.icons=!prefs.combat.icons;});
+        toggle(0,218,"连续击杀",c.chain,[this]{prefs.combat.chain=!prefs.combat.chain;});
+        r.text({second,y+218,col,21},"动效跟随「音效与外观」",Muted,.84f,Align::Center);
+        r.text({x+10,y+248,w-20,18},"本地文件夹或 ZIP  ·  修改文件后点击重新加载",Muted,.9f,Align::Center);
+        button(r,{x+10,y+278,col,21},"恢复战斗默认",[this]{
+            prefs.combat={};combatAudio.selected.clear();combatAudio.reload();storePreferences();
+        });
+        button(r,{second,y+278,col,21},"完成",[this]{dismissDialog();});
+        return;
+    }
+    if (keys) {
+        constexpr std::array hints{"大厅中打开", "打开或返回", "按住查看，松开收起"};
+        for (int i = 0; i < Shortcuts::Count; ++i) {
+            auto const action = static_cast<Shortcuts::Action>(i);
+            auto const active = listening == action;
+            float const top = y + 34 + i * 51.f;
+            Rect const row{x+10,top,w-20,46};
+            r.drawCard(row,active);
+            r.text({x+20,top+4,w-153,19},Shortcuts::labels[i],active ? Cyan : White,1.08f);
+            r.text({x+20,top+24,w-153,17},hints[i],Muted,.87f);
+            button(r,{x+w-123,top+10,103,26},active ? "请按新键…" : shortcuts.name(action),
+                   [this,action,active] {
+                       bindingHint.clear();
+                       listening = active ? Shortcuts::Count : action;
+                   },true,active ? Amber : Cyan);
+        }
+        r.text({x+11,y+191,w-22,20},bindingHint.empty()
+               ? (listening == Shortcuts::Count ? "点击键位后按新键，Esc 取消。" : "正在等待按键，Esc 取消。")
+               : bindingHint, bindingHint.empty() ? Cyan : Amber);
+        r.text({x+11,y+215,w-22,17},"支持字母、F1–F12 和数字小键盘。",Muted,.87f);
+        r.text({x+11,y+233,w-22,17},"保留 W A S D E Q T Z，Tab 仅用于计分板。",Muted,.87f);
+        r.text({x+11,y+251,w-22,17},"请避开游戏或其他模组的常用键。",Muted,.87f);
+        button(r,{x+10,y+278,col,21},"恢复默认键位",[this] {
+            shortcuts = {};
+            tab = false;
+            selectSettings(SettingsPage::Keys);
+            storePreferences();
+        });
+        button(r,{second,y+278,col,21},"完成",[this]{dismissDialog();});
+        return;
+    }
+    if (effects) {
+        toggle(0,30,"界面音效",style.sound,[this]{style.sound = !style.sound;});
+        toggle(col+5,30,"掠过音效",style.hover,[this]{style.hover = !style.hover;});
+        auto const volume = [this](int delta){
+            style.volume = std::clamp(style.volume+delta,0,100);
+            storePreferences();
+        };
+        button(r,{x+10,y+57,22,21},"−",[volume]{volume(-5);},style.volume>0);
+        r.text({x+34,y+57,col-48,21},std::format("音量 {}%",style.volume),White,1,Align::Center);
+        button(r,{x+col-12,y+57,22,21},"+",[volume]{volume(5);},style.volume<100);
+        button(r,{second,y+57,col,21},style.motion==2?"动效：完整":style.motion?"动效：精简":"动效：关闭",
+               [this]{style.motion=(style.motion+2)%3;storePreferences();});
+        toggle(0,87,"皮肤头像",style.avatar,[this]{style.avatar=!style.avatar;face={};avatarDue={};});
+        toggle(col+5,87,"头部外层",style.outer,[this]{style.outer=!style.outer;face={};avatarDue={};});
+        Rect const preview{x+10,y+125,w-20,135};
+        r.drawCard(preview);
+        Rect const portrait{preview.x+14,preview.y+22,91,91};
+        r.fill(portrait, Back);
+        if (!style.avatar || !face.draw(r,portrait)) shellAvatar(r,portrait);
+        auto const left = preview.x+119;
+        auto const width = preview.w-127;
+        r.text({left,preview.y+31,width,21},face.side && style.avatar ? "当前皮肤" : "默认头像",White,1.14f);
+        r.text({left,preview.y+59,width,18},"仅在本机显示",Muted,.90f);
+        r.text({left,preview.y+79,width,18},"离服时清除头像缓存",Muted,.90f);
+        button(r,{x+10,y+278,col,21},"恢复外观和音效",[this]{style={};avatarDue={};storePreferences();});
+        button(r,{second,y+278,col,21},"完成",[this]{dismissDialog();});
+        return;
+    }
     toggle(0, 30, "网络延迟", prefs.showPing, [this] { prefs.showPing = !prefs.showPing; });
     button(r, {x + 15 + col, y + 30, col, 21}, prefs.pingRight ? "延迟位置：右上" : "延迟位置：左上",
            [this] { prefs.pingRight = !prefs.pingRight; storePreferences(); });
@@ -517,12 +662,15 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
     r.text({preview.x + 5, preview.y + preview.h - 15, preview.w - 10, 14},
            hudPreview ? "布局预览 · 不代表当前比赛或网络数据" : "布局预览已关闭", Muted, .88f, Align::Center);
     if (hudPreview) {
-        auto const ew = 100.f * hudScale, eh = 23.f * hudScale;
-        Rect sample{preview.x + (preview.w - ew) * .5f, preview.y + 6, ew, eh};
-        r.drawPanel(sample);
-        r.icon({sample.x + 4, sample.y + 2, eh - 4, eh - 4}, "team_red_crest.png", Red, "R", true);
-        r.icon({sample.x + sample.w - eh, sample.y + 2, eh - 4, eh - 4}, "team_blue_crest.png", Blue, "B", true);
-        r.text(sample, "— : —", White, hudScale, Align::Center);
+        auto const mid = preview.x+preview.w*.5f;
+        auto const wSide = 56* hudScale, pad = 14*hudScale;
+        auto const top = preview.y+6, hSide = 14*hudScale;
+        r.artwork({mid-pad-wSide,top,wSide,hSide},"score_teal.png");
+        r.artwork({mid+pad,top,wSide,hSide},"score_orange.png");
+        r.text({mid-pad-wSide*.6f,top,wSide*.6f,hSide},"12",White,hudScale,Align::Center);
+        r.text({mid+pad,top,wSide*.6f,hSide},"9",White,hudScale,Align::Center);
+        r.text({mid-pad,top,2*pad,hSide},"50",White,hudScale,Align::Center);
+        r.text({mid-30,top+hSide,60,13},"06:42",Muted,hudScale*.8f,Align::Center);
         if (prefs.showPing) {
             auto const px = prefs.pingRight ? preview.x + preview.w - 47.f : preview.x + 5.f;
             r.drawBadge({px, preview.y + 7, 42, 15}, "延迟", Green);
@@ -546,7 +694,13 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
     if (coverPrivacyInvalid)
         r.text({x + 11, y + 259, w - 22, 15}, "未能识别封面隐私设置，已关闭外链；请重新选择。", Amber, .88f);
     button(r, {x + 10, y + 278, col, 21}, "恢复默认", [this] {
+        style = {};
+        shortcuts = {};
+        tab = false;
+        avatarDue = {};
         prefs = HudPreferences{};
+        combatAudio.selected.clear();
+        combatAudio.reload();
         hudScale = 1.f;
         hudPreview = reportsAutoOpen = true;
         setCoverPreferences({});

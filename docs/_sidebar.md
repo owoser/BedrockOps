@@ -5,6 +5,7 @@
   - [客户端安装](/client/install.md)
   - [房间与对局](/client/play.md)
   - [客户端配置](/client/configuration.md)
+  - [战斗音效包](/client/soundpacks.md)
 - 服主指南
   - [服务端安装](/server/install.md)
   - [授权与迁移](/server/license.md)

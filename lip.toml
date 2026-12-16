@@ -1,7 +1,7 @@
 format = 4
 id = "github.com/owoser/BedrockOps"
 # BO = LL major.minor.(patch * 1000 + revision)-TaCZ
-version = "26.60.14002-120beta3"
+version = "26.60.14005-120beta3"
 
 [info]
 name = "基岩行动 (Bedrock Ops)"
@@ -12,7 +12,7 @@ logo = "https://raw.githubusercontent.com/owoser/BedrockOps/main/assets/logo.jpg
 [[variants.""]]
 side = "client"
 platform = "win-x64"
-preserve = ["mods/BedrockOps/config/"]
+preserve = ["mods/BedrockOps/config/", "mods/BedrockOps/soundpacks/"]
 
 [variants."".deps]
 "github.com/LiteLDev/LeviLamina" = ">=26.60.14 <26.61.0"
