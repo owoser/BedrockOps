@@ -52,6 +52,24 @@ std::string shellRatio(Json const& source, std::string_view key, bool percent = 
     if (value < 0) return "—";
     return percent ? std::format("{:.1f}%", value * 100.f) : std::format("{:.2f}", value);
 }
+bool legacyShortcutsValid(Shortcuts const& shortcuts) {
+    for (int i = Shortcuts::Hub; i < Shortcuts::Settings; ++i) {
+        if (!Shortcuts::allowed(shortcuts.key[i], static_cast<Shortcuts::Action>(i))) return false;
+        for (int j = Shortcuts::Hub; j < i; ++j) if (shortcuts.key[i] == shortcuts.key[j]) return false;
+    }
+    return true;
+}
+int freeSettingsKey(Shortcuts const& shortcuts) {
+    auto const used = [&](int code) {
+        for (int i = Shortcuts::Hub; i < Shortcuts::Settings; ++i)
+            if (shortcuts.key[i] == code) return true;
+        return false;
+    };
+    if (!used(Shortcuts::settingsCode)) return Shortcuts::settingsCode;
+    for (int code = 0x70; code <= 0x7b; ++code) // F1–F12 fallback when an old binding owns F8.
+        if (!used(code)) return code;
+    return Shortcuts::settingsCode; // Unreachable with three legacy bindings; valid() still guards the result.
+}
 } // namespace
 
 void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
@@ -95,10 +113,17 @@ void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
     auto const version = field(value, "schemaVersion");
     if (unrecognized || !version.is_number_integer() || version != 1) return;
     Shortcuts saved;
-    saved.key = {integer(value,"keyHub",saved.key[Shortcuts::Hub]),
-                 integer(value,"keyWorkshop",saved.key[Shortcuts::Workshop]),
-                 integer(value,"keyScores",saved.key[Shortcuts::Scores])};
-    if (saved.valid()) shortcuts = saved;
+    saved.key[Shortcuts::Hub] = integer(value,"keyHub",saved.key[Shortcuts::Hub]);
+    saved.key[Shortcuts::Workshop] = integer(value,"keyWorkshop",saved.key[Shortcuts::Workshop]);
+    saved.key[Shortcuts::Scores] = integer(value,"keyScores",saved.key[Shortcuts::Scores]);
+    if (value.contains("keySettings")) {
+        saved.key[Shortcuts::Settings] = integer(value,"keySettings",-1);
+        if (saved.valid()) shortcuts = saved;
+    } else if (legacyShortcutsValid(saved)) {
+        // Preserve legacy bindings even when F8 already belonged to another action; only choose a free F key for settings.
+        saved.key[Shortcuts::Settings] = freeSettingsKey(saved);
+        if (saved.valid()) shortcuts = saved;
+    }
     combatAudio.selected = str(value,"combatPack");
     if (combatAudio.selected.size()>128) combatAudio.selected.clear();
     auto& combat = prefs.combat;
@@ -141,7 +166,7 @@ void ClientUiHost::Impl::storePreferences() {
             out << Json{{"schemaVersion", 1}, {"showPing", prefs.showPing}, {"pingRight", prefs.pingRight},
                         {"overlayWithModal", prefs.overlayWithModal}, {"hudScale", hudScale},
                         {"keyHub",shortcuts.key[Shortcuts::Hub]},{"keyWorkshop",shortcuts.key[Shortcuts::Workshop]},
-                        {"keyScores",shortcuts.key[Shortcuts::Scores]},
+                        {"keyScores",shortcuts.key[Shortcuts::Scores]},{"keySettings",shortcuts.key[Shortcuts::Settings]},
                         {"combatPack",combatAudio.selected},{"combatVolume",prefs.combat.volume},
                         {"combatSound",prefs.combat.sound},{"combatHits",prefs.combat.hits},
                         {"combatKills",prefs.combat.kills},{"combatAssists",prefs.combat.assists},
@@ -160,6 +185,79 @@ void ClientUiHost::Impl::storePreferences() {
     };
     if (writePreferences()) notify("设置已保存 · 仅此客户端");
     else notify("设置未能写入磁盘 · 本次会话仍生效");
+}
+
+bool ClientUiHost::Impl::settingsContextMatches(ClientSnapshot const& s) const {
+    bool const spectating = s.hud.spectator || s.hud.phase == net::HudPhase::Spectating;
+    return s.accepted && settingsContextEpoch == s.connectionEpoch && settingsContextScreen == screen &&
+           settingsContextRoomId == str(s.waiting, "roomId") && settingsContextHudRoom == s.hud.roomCode &&
+           settingsContextInMatch == isInActiveMatch(s) && settingsContextRespawnLocked == isRespawnLocked(s) &&
+           settingsContextSpectating == spectating && settingsContextSettlement == settlementVisible();
+}
+
+void ClientUiHost::Impl::rememberSettingsContext(ClientSnapshot const& s) {
+    settingsContextValid = s.accepted;
+    if (!s.accepted) return;
+    settingsContextEpoch = s.connectionEpoch;
+    settingsContextScreen = screen;
+    settingsContextRoomId = str(s.waiting, "roomId");
+    settingsContextHudRoom = s.hud.roomCode;
+    settingsContextInMatch = isInActiveMatch(s);
+    settingsContextRespawnLocked = isRespawnLocked(s);
+    settingsContextSpectating = s.hud.spectator || s.hud.phase == net::HudPhase::Spectating;
+    settingsContextSettlement = settlementVisible();
+}
+
+void ClientUiHost::Impl::openPreferences() {
+    auto const snap = session.snapshot();
+    if (!enabled || !snap->accepted || dialog != Dialog::None) return;
+    blur();
+    closeDropdown();
+    clearCoverLayers();
+    selectSettings(SettingsPage::General);
+    dialog = Dialog::Preferences;
+    tab = false;
+    targets.clear();
+    textFields.clear();
+    dropdownAnchors.clear();
+    popupScroll.clear();
+    rememberSettingsContext(*snap);
+}
+
+void ClientUiHost::Impl::dismissPreferences() {
+    if (dialog != Dialog::Preferences) return;
+    selectSettings(SettingsPage::General);
+    dialog = Dialog::None;
+    closeDropdown();
+    clearCoverLayers();
+    blur();
+    textFields.clear();
+    dropdownAnchors.clear();
+    popupScroll.clear();
+    targets.clear();
+    // Room, team, loadout and list selections belong to the page underneath and remain intact.
+}
+
+void ClientUiHost::Impl::clearTransientSettingsInput() {
+    tab = false;
+    blur();
+    releaseKeyboard();
+    suppressedKeys.fill(false);
+    forwardedKeys.fill(false);
+    suppressedMouse.fill(false);
+    targets.clear();
+    textFields.clear();
+    dropdownAnchors.clear();
+    popupScroll.clear();
+}
+
+void ClientUiHost::Impl::drawSettingsButton(UiRenderer& r, Rect b) {
+    bool const canOpen = enabled && session.snapshot()->accepted;
+    button(b, [this] { openPreferences(); }, canOpen, [&] {
+        r.interactiveCard(b);
+        r.icon(b.inset(4), "ui_settings.png", White, "·", true);
+        r.offerTooltip(b, std::string("客户端设置 · ") + shortcuts.name(Shortcuts::Settings));
+    });
 }
 
 Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool inMatch, bool deployLocked) {
@@ -189,14 +287,11 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
                [this] { setScreen(Screen::WaitingHub, false); });
         right -= 74;
     }
-    if (rootNavigation) {
-        Rect settings{right - 23, 6, 23, 21};
-        button(settings, [this] { dismissDialog(); dialog = Dialog::Preferences; }, true, [&] {
-            r.interactiveCard(settings);
-            r.icon(settings.inset(4), "ui_settings.png", White, "·", true);
-            r.offerTooltip(settings, "客户端设置");
-        });
+    if (s.accepted) {
+        drawSettingsButton(r, {right - 23, 6, 23, 21});
         right -= 29;
+    }
+    if (rootNavigation) {
         // Both wallets are actionable. Hide the optional latency readout before squeezing either at narrow widths.
         if (r.width >= 398.f) {
             auto const color = pingColor(s.pingMs);
@@ -583,38 +678,38 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         button(r,{x+10,y+278,col,21},"恢复战斗默认",[this]{
             prefs.combat={};combatAudio.selected.clear();combatAudio.reload();storePreferences();
         });
-        button(r,{second,y+278,col,21},"完成",[this]{dismissDialog();});
+        button(r,{second,y+278,col,21},"完成",[this]{dismissPreferences();});
         return;
     }
     if (keys) {
-        constexpr std::array hints{"大厅中打开", "打开或返回", "按住查看，松开收起"};
+        constexpr std::array hints{"大厅中打开", "打开或返回", "按住查看，松开收起", "战斗或全局界面打开"};
         for (int i = 0; i < Shortcuts::Count; ++i) {
             auto const action = static_cast<Shortcuts::Action>(i);
             auto const active = listening == action;
-            float const top = y + 34 + i * 51.f;
-            Rect const row{x+10,top,w-20,46};
+            float const top = y + 30 + i * 44.f;
+            Rect const row{x+10,top,w-20,40};
             r.drawCard(row,active);
-            r.text({x+20,top+4,w-153,19},Shortcuts::labels[i],active ? Cyan : White,1.08f);
-            r.text({x+20,top+24,w-153,17},hints[i],Muted,.87f);
-            button(r,{x+w-123,top+10,103,26},active ? "请按新键…" : shortcuts.name(action),
+            r.text({x+20,top+4,w-153,17},Shortcuts::labels[i],active ? Cyan : White,1.08f);
+            r.text({x+20,top+21,w-153,15},hints[i],Muted,.87f);
+            button(r,{x+w-123,top+7,103,26},active ? "请按新键…" : shortcuts.name(action),
                    [this,action,active] {
                        bindingHint.clear();
                        listening = active ? Shortcuts::Count : action;
                    },true,active ? Amber : Cyan);
         }
-        r.text({x+11,y+191,w-22,20},bindingHint.empty()
+        r.text({x+11,y+207,w-22,17},bindingHint.empty()
                ? (listening == Shortcuts::Count ? "点击键位后按新键，Esc 取消。" : "正在等待按键，Esc 取消。")
                : bindingHint, bindingHint.empty() ? Cyan : Amber);
-        r.text({x+11,y+215,w-22,17},"支持字母、F1–F12 和数字小键盘。",Muted,.87f);
-        r.text({x+11,y+233,w-22,17},"保留 W A S D E Q T Z，Tab 仅用于计分板。",Muted,.87f);
-        r.text({x+11,y+251,w-22,17},"请避开游戏或其他模组的常用键。",Muted,.87f);
+        r.text({x+11,y+226,w-22,15},"支持字母、F1–F12 和数字小键盘。",Muted,.87f);
+        r.text({x+11,y+242,w-22,15},"保留 W A S D E Q T Z，Tab 仅用于计分板。",Muted,.87f);
+        r.text({x+11,y+258,w-22,14},"F8 为默认设置键；冲突会在改键时拒绝。",Muted,.87f);
         button(r,{x+10,y+278,col,21},"恢复默认键位",[this] {
             shortcuts = {};
             tab = false;
             selectSettings(SettingsPage::Keys);
             storePreferences();
         });
-        button(r,{second,y+278,col,21},"完成",[this]{dismissDialog();});
+        button(r,{second,y+278,col,21},"完成",[this]{dismissPreferences();});
         return;
     }
     if (effects) {
@@ -642,7 +737,7 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         r.text({left,preview.y+59,width,18},"仅在本机显示",Muted,.90f);
         r.text({left,preview.y+79,width,18},"离服时清除头像缓存",Muted,.90f);
         button(r,{x+10,y+278,col,21},"恢复外观和音效",[this]{style={};avatarDue={};storePreferences();});
-        button(r,{second,y+278,col,21},"完成",[this]{dismissDialog();});
+        button(r,{second,y+278,col,21},"完成",[this]{dismissPreferences();});
         return;
     }
     toggle(0, 30, "网络延迟", prefs.showPing, [this] { prefs.showPing = !prefs.showPing; });
@@ -708,5 +803,5 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         applyCoverPreferences();
         storePreferences();
     });
-    button(r, {right, y + 278, col, 21}, "完成", [this] { dismissDialog(); });
+    button(r, {right, y + 278, col, 21}, "完成", [this] { dismissPreferences(); });
 }

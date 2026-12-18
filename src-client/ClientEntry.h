@@ -26,6 +26,7 @@ class ClientEntry {
     ClientUiHost mUi;
     ll::event::ListenerPtr mJoinListener, mExitListener, mTickListener;
     bool mEnabled = false;
+    bool mActive = false;
 };
 
 } // namespace gamemod_tacz::client

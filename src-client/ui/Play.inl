@@ -158,7 +158,9 @@ bool ClientUiHost::Impl::showTeamPicker(ClientSnapshot const& s) const {
 void ClientUiHost::Impl::closeModal() {
     auto const snap = session.snapshot();
     if (dialog == Dialog::BuildProgress || buildCancelling) return;
-    if (dialog != Dialog::None) {
+    if (dialog == Dialog::Preferences) {
+        dismissPreferences();
+    } else if (dialog != Dialog::None) {
         dismissDialog();
     } else if (isRespawnLocked(*snap)) {
         if (screen != Screen::WaitingHub) setScreen(Screen::WaitingHub, false);
@@ -698,10 +700,10 @@ void ClientUiHost::Impl::hostConsole(UiRenderer& r, Rect a, ClientSnapshot const
             break;
         }
         case 3:
-            num(y, "目标分数", "targetScore", 5, 300, 5, 30);
+            num(y, boolean(s.host,"scoreLocked") ? "目标分（模板）" : "目标分数", "targetScore", 1, 10000, 5, 30, !inMatch && !boolean(s.host,"scoreLocked"));
             break;
         case 4:
-            num(y, "局长（秒）", "matchTimeSec", 60, 3600, 30, 480);
+            num(y, boolean(s.host,"durationLocked") ? "秒数（模板）" : "局长（秒）", "matchTimeSec", 30, 3600, 30, 480, !inMatch && !boolean(s.host,"durationLocked"));
             break;
         case 5:
             toggle(y, "爆炸破坏", "allowExplosionDestroy", boolean(s.host, "templateAllowsExplode"));

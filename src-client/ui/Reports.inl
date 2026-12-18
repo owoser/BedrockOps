@@ -1171,6 +1171,7 @@ void ClientUiHost::Impl::drawSettlement(UiRenderer& r, ClientSnapshot const& s) 
     r.fill(viewport, {.022f, .038f, .052f, .97f});
     if (r.artwork(viewport, r.width < r.height * 1.45f ? "bo_hero_compact.png" : "bo_hero_wide.png", true))
         r.fill(viewport, {.015f, .034f, .048f, .52f});
+    drawSettingsButton(r, {r.width - 29.f, 6.f, 23.f, 21.f});
     if (reportsSettlementView == SettlementView::Report) {
         auto const margin = std::clamp(std::min(r.width, r.height) * .06f, 4.f, 35.f);
         auto const body = viewport.inset(margin);

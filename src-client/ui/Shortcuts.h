@@ -6,10 +6,11 @@
 
 namespace gamemod_tacz::client::ui {
 struct Shortcuts {
-    enum Action { Hub, Workshop, Scores, Count };
-    static constexpr std::array<std::string_view, Count> labels{"玩家中心", "枪匠台", "计分板"};
+    enum Action { Hub, Workshop, Scores, Settings, Count };
+    static constexpr std::array<std::string_view, Count> labels{"玩家中心", "枪匠台", "计分板", "全局设置"};
     static constexpr int tabCode = 9;
-    std::array<int, Count> key{'H', 'G', tabCode};
+    static constexpr int settingsCode = 0x77; // VK_F8, independent of keyboard text input.
+    std::array<int, Count> key{'H', 'G', tabCode, settingsCode};
 
     // The LL event carries a Windows virtual key, independent of keyboard text input.
     static constexpr bool allowed(int code, Action action) {

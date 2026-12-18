@@ -2,6 +2,8 @@
 
 #include "net/ClientNetSession.h"
 
+#include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace gamemod_tacz::client {
@@ -27,7 +29,33 @@ class FpsHudRenderer {
     void drawInspect(ui::UiRenderer&, std::string_view gunName, bool allowModify, std::string_view returnKey) const;
 
   private:
+    struct FfaSideState {
+        std::string key;
+        int score = 0;
+        int rank = 0;
+        bool known = false;
+        float progress = 0.f;
+        float ghost = 0.f;
+        ClientClock::time_point scoreAt{};
+        ClientClock::time_point progressAt{};
+    };
+    struct FfaHudState {
+        bool active = false;
+        bool initialized = false;
+        std::int64_t matchId = 0;
+        std::string roomCode;
+        std::string leadKey;
+        FfaSideState left, right;
+        ClientClock::time_point rankAt{};
+        ClientClock::time_point leadAt{};
+        bool swapped = false;
+        bool leftWasSelf = false;
+    };
     ClientClock::time_point mLastFrame{};
     float mFps = 0;
+    FfaHudState mFfa;
+    void drawTop(ui::UiRenderer&, HudSnapshot const&, HudPreferences const&, ClientClock::time_point);
+    void drawFfaTop(ui::UiRenderer&, HudSnapshot const&, HudPreferences const&, ClientClock::time_point);
+    void resetFfa();
 };
 } // namespace gamemod_tacz::client

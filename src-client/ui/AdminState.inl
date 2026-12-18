@@ -15,6 +15,8 @@
     Rect adminDetailBounds{};
     std::string adminPrice, adminEditCurrency, adminRequestId, adminConfirmNote;
     Json adminProductDraft;
+    std::string roomRulesTemplate;
+    Json originalRules, draftRules;
     ClientClock::time_point adminRequestDeadline{};
 
     bool editingAppearance = false;

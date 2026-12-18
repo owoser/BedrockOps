@@ -143,7 +143,7 @@ struct ClientNetSession::Impl {
     std::mutex lifecycle;
     ClientSnapshot state;
     mutable std::shared_ptr<ClientSnapshot const> published;
-    bool enabled = false, tacz = false, rejected = false;
+    bool enabled = false, tacz = false, rejected = false, helloSent = false;
     std::string version;
     std::string nonceRoot;
     std::uint64_t combatSerial = 0;
@@ -164,7 +164,7 @@ struct ClientNetSession::Impl {
     std::int64_t lastSettlementId = 0;
     std::string lastSettlementRoom;
     PlayerCenterSettlement pendingSettlement;
-    ClientClock::time_point nextHello{}, nextPing{}, lastPongAt{};
+    ClientClock::time_point discoveryEnd{}, nextHello{}, nextPing{}, lastPongAt{};
     double lastRtt = 0.0, jitter = 0.0, ping = 0.0;
 
     std::tuple<Handler<net::ServerWelcomePacket>, Handler<net::RttPongPacket>, Handler<net::UiOpenScreenPacket>,
@@ -180,7 +180,7 @@ struct ClientNetSession::Impl {
             std::lock_guard lock(impl.mutex);
             if (!impl.enabled || !impl.state.joined || (impl.remote && *impl.remote != sender)) return;
             if constexpr (std::is_same_v<P, net::ServerWelcomePacket>) {
-                if (!impl.state.accepted && !impl.rejected) {
+                if (impl.helloSent && !impl.state.accepted && !impl.rejected) {
                     impl.remote = sender;
                     impl.coverSenderSubId = packet.mSenderSubId;
                     impl.receive(packet);
@@ -277,8 +277,10 @@ struct ClientNetSession::Impl {
         state.gunsmithRevision = ++gunsmithRevision;
         remote.reset();
         rejected = false;
+        helloSent = false;
         probes.fill({});
         nextHello = nextPing = lastPongAt = {};
+        discoveryEnd = joined ? ClientClock::now() + 15s : ClientClock::time_point{};
         lastPong = 0;
         lastRtt = jitter = ping = 0.0;
     }
@@ -792,10 +794,31 @@ void ClientNetSession::exit() {
     m->reset(false);
 }
 
+bool ClientNetSession::active() const {
+    std::lock_guard lock(m->mutex);
+    return m->enabled && m->state.joined && m->state.accepted;
+}
+
+void ClientNetSession::syncCoverPolicy() const {
+    std::lock_guard lock(m->mutex);
+    bedrockops::covers::coverCache().setServerHttpAllowed(m->state.accepted && m->serverAllowsHttpMapCovers);
+}
+
 void ClientNetSession::tick() {
     std::lock_guard lifetime(m->lifecycle);
     auto const now = ClientClock::now();
-    bool const canHello = net::ClientHelloPacket::canSendToServer();
+    bool discovering = false;
+    {
+        std::lock_guard lock(m->mutex);
+        if (!m->enabled || !m->state.joined || m->rejected) return;
+        discovering = !m->state.accepted;
+        if (discovering) {
+            if (m->helloSent || now >= m->discoveryEnd || now < m->nextHello) return;
+            m->nextHello = now + 250ms;
+        }
+    }
+    // Poll LL locally. Send one reliable Hello only on a negotiated channel.
+    if (discovering && !net::ClientHelloPacket::canSendToServer()) return;
     bool const canPing = net::RttPingPacket::canSendToServer();
     bool const canCover = net::RoomActionPacket::canSendToServer();
     auto& cache = bedrockops::covers::coverCache();
@@ -863,7 +886,8 @@ void ClientNetSession::tick() {
             m->published.reset();
         }
 
-        if (canHello && !m->state.accepted && !m->rejected && now >= m->nextHello) {
+        if (!m->state.accepted && !m->rejected) {
+            m->helloSent = true;
             hello.emplace();
             hello->clientModVersion = m->version;
             hello->protocolVersion = net::kProtocolVersion;
@@ -871,7 +895,6 @@ void ClientNetSession::tick() {
                 net::CapabilityFlags::kUiNative | net::CapabilityFlags::kFpsHud | net::CapabilityFlags::kRttProbe |
                 net::CapabilityFlags::kMapPresentation | net::CapabilityFlags::kCombatFeedback;
             if (m->tacz) hello->capabilityFlags |= net::CapabilityFlags::kTaczSdk;
-            m->nextHello = now + 1s;
         } else if (canPing && m->state.accepted && (m->state.serverCapabilities & net::CapabilityFlags::kRttProbe) &&
                    now >= m->nextPing) {
             ping.emplace();

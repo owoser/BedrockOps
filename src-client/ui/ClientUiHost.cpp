@@ -372,6 +372,11 @@ struct ClientUiHost::Impl {
     std::unique_ptr<ll::memory::HookRegistrar<ClientGrabMouseHook>> grabMouseHook;
     std::recursive_mutex mutex;
     Screen screen = Screen::CloseAll, leaveBack = Screen::CloseAll;
+    bool settingsContextValid = false, settingsContextInMatch = false, settingsContextRespawnLocked = false,
+         settingsContextSpectating = false, settingsContextSettlement = false;
+    std::uint64_t settingsContextEpoch = 0;
+    Screen settingsContextScreen = Screen::CloseAll;
+    std::string settingsContextRoomId, settingsContextHudRoom;
     Dialog dialog = Dialog::None;
     Input focused = Input::None;
     TextEdit edit;
@@ -925,6 +930,9 @@ struct ClientUiHost::Impl {
         lastCueSeq = 0;
         face = {};
         avatarDue = {};
+        settingsContextValid = false;
+        suppressedKeys.fill(false);
+        forwardedKeys.fill(false);
         suppressedMouse.fill(false);
         waitingRosterBounds = mainListBounds = {};
         textFields.clear();
@@ -981,8 +989,10 @@ struct ClientUiHost::Impl {
         return !ci || !std::isfinite(ci->getGuiScale()) || std::max(1.f, ci->getGuiScale()) == viewportGuiScale;
     }
     bool modalInput() const {
-        return enabled && visible && (screen != Screen::CloseAll || settlementVisible()) && lastHudFrame >= lastClosedAt &&
-               ClientClock::now() - lastHudFrame < 250ms;
+        if (!enabled || lastHudFrame == ClientClock::time_point{} ||
+            ClientClock::now() - lastHudFrame >= 250ms) return false;
+        if (dialog == Dialog::Preferences) return true;
+        return visible && lastHudFrame >= lastClosedAt;
     }
     void mouse(ll::event::input::MouseInputEvent& event) {
         std::lock_guard lock(mutex);
@@ -1110,8 +1120,19 @@ struct ClientUiHost::Impl {
             }
             if (repeat && (focused == Input::None || hasKeyboard || code < 0x20 || code > 0xFE ||
                            code == VK_TAB || code == VK_ESCAPE || code == VK_RETURN)) return;
+            if (dialog == Dialog::Preferences && code == shortcuts.key[Shortcuts::Settings] &&
+                listening == Shortcuts::Count) {
+                cue(Cue::Back);
+                dismissPreferences();
+                return;
+            }
             if (code == VK_ESCAPE) {
                 if (dialog == Dialog::CoverEditor && (!coverDraft.requestId.empty() || coverDraft.awaitingSnapshot)) return;
+                if (dialog == Dialog::Preferences) {
+                    cue(Cue::Back);
+                    dismissPreferences();
+                    return;
+                }
                 if (!settlementVisible() && dialog == Dialog::None && screen == Screen::PlayerHub &&
                     reportsPage == ReportPage::Ledger && reportLedgerDetail.is_object()) {
                     closeLedgerDetail();
@@ -1119,6 +1140,9 @@ struct ClientUiHost::Impl {
                 }
                 cue(Cue::Back);
                 if (!dismissSettlement()) closeModal();
+            } else if (dialog == Dialog::None && code == shortcuts.key[Shortcuts::Settings] &&
+                       focused == Input::None && focusedDropdown.empty()) {
+                openPreferences();
             } else if (settlementVisible()) {
                 return;
             } else if (code == shortcuts.key[Shortcuts::Scores] && dialog == Dialog::None && focused == Input::None &&
@@ -1168,7 +1192,9 @@ struct ClientUiHost::Impl {
                 event.cancel();
                 if (held) *held = true;
                 bool const inMatch = isInActiveMatch(*snap), deployLocked = isRespawnLocked(*snap);
-                if (code == shortcuts.key[Shortcuts::Scores]) {
+                if (code == shortcuts.key[Shortcuts::Settings]) {
+                    openPreferences();
+                } else if (code == shortcuts.key[Shortcuts::Scores]) {
                     tab = true;
                 } else if (code == shortcuts.key[Shortcuts::Workshop] && (!inMatch || deployLocked)) {
                     if (deployLocked && !inspecting) openWaitingGunsmith(*snap);
@@ -1278,6 +1304,12 @@ struct ClientUiHost::Impl {
     void loadPreferences(std::filesystem::path const& modDir);
     void storePreferences();
     void drawPreferences(UiRenderer&);
+    [[nodiscard]] bool settingsContextMatches(ClientSnapshot const&) const;
+    void rememberSettingsContext(ClientSnapshot const&);
+    void openPreferences();
+    void dismissPreferences();
+    void clearTransientSettingsInput();
+    void drawSettingsButton(UiRenderer&, Rect);
     void drawCreateRoom(UiRenderer&, ClientSnapshot const&);
     void drawRoomDetails(UiRenderer&, ClientSnapshot const&);
     void drawJoinCode(UiRenderer&, ClientSnapshot const&);
@@ -1527,6 +1559,10 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
     if (!gameScene(*ci)) {
         visible = false;
         lastHudFrame = {};
+        if (dialog == Dialog::Preferences) {
+            dismissPreferences();
+            clearTransientSettingsInput();
+        }
         targets.clear();
         closeDropdown();
         clearCoverLayers();
@@ -1540,6 +1576,10 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
     auto const font = ci->getFontHandle().mDefaultFont;
     if (!font || !std::isfinite(size.x) || !std::isfinite(size.y) || size.x < 60 || size.y < 60) {
         visible = false;
+        if (dialog == Dialog::Preferences) {
+            dismissPreferences();
+            clearTransientSettingsInput();
+        }
         targets.clear();
         closeDropdown();
         clearCoverLayers();
@@ -1562,6 +1602,7 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
     viewportGuiScale = scale;
     auto const snapshot = session.snapshot();
     auto const& s = *snapshot;
+    bool const settingsWasOpen = dialog == Dialog::Preferences;
     if (!s.accepted || statusEpoch != s.connectionEpoch) {
         status.clear();
         statusAt = {};
@@ -1636,6 +1677,17 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         clearPreview();
     }
     bool const settlement = s.accepted && settlementVisible();
+    bool const connectionReset = settingsContextValid &&
+                                 (!s.accepted || s.connectionEpoch != settingsContextEpoch);
+    bool const matchesContext = settingsContextMatches(s);
+    bool const contextChanged = settingsContextValid && !matchesContext;
+    bool const hadSettings = settingsWasOpen || dialog == Dialog::Preferences;
+    bool const settingsClosedDuringSync = settingsWasOpen && dialog != Dialog::Preferences;
+    if (contextChanged || (hadSettings && !matchesContext) || settingsClosedDuringSync) {
+        if (dialog == Dialog::Preferences) dismissPreferences();
+        if (hadSettings || connectionReset || !s.accepted) clearTransientSettingsInput();
+    }
+    rememberSettingsContext(s);
     if (settlement && !wasSettlementVisible) {
         dismissDialog();
         tab = false;
@@ -1645,7 +1697,7 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
     }
     wasSettlementVisible = settlement;
     validateMapCover(s);
-    visible = s.accepted && (screen != Screen::CloseAll || settlement);
+    visible = s.accepted && (screen != Screen::CloseAll || settlement || dialog == Dialog::Preferences);
     mouseOwnership(visible);
     if (!visible || !foregroundInputWindow()) {
         closeDropdown();
@@ -1705,6 +1757,17 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         r.mouse = {};
     if (settlement) {
         drawSettlement(r, s);
+        if (dialog == Dialog::Preferences) {
+            r.flushText();
+            drawDialog(r, s);
+        }
+        finishPopupLayers(r);
+        endFrame(r,s);
+        return;
+    }
+    if (dialog == Dialog::Preferences && screen == Screen::CloseAll) {
+        r.flushText();
+        drawDialog(r, s);
         finishPopupLayers(r);
         endFrame(r,s);
         return;

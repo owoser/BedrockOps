@@ -13,7 +13,7 @@
 #include "ll/api/event/world/ClientLevelTickEvent.h"
 #include "ll/api/io/Logger.h"
 #include "ll/api/mod/RegisterHelper.h"
-#include "ll/api/service/TargetedBedrock.h"
+#include "ll/api/service/Bedrock.h"
 #include "mc/client/game/ClientInstance.h"
 
 namespace gamemod_tacz::client {
@@ -50,28 +50,35 @@ bool ClientEntry::enable() {
         mSelf.getLogger().error("BedrockOps (client) could not register the custom packet handlers");
         return false;
     }
-    if (!mUi.enable(mSelf.getModDir())) {
-        mSession.disable();
-        mSelf.getLogger().error("BedrockOps (client) could not enable its native UI");
-        return false;
-    }
     auto& cache = bedrockops::covers::coverCache();
     cache.setLocalRequester([this](std::string_view sha256) { return mSession.requestLocalCover(sha256); });
-    auto const join = [this] {
-        mSession.exit(); // invalidate old packet interest before starting a new cache generation
-        mUi.reset();
-        bedrockops::covers::coverCache().beginSession(mSelf.getDataDir() / "cover-cache-v1");
-        mSession.join();
+    auto const leave = [this] {
+        mSession.exit();
+        if (!mActive) return;
+        mActive = false;
+        mUi.disable();
+        bedrockops::covers::coverCache().endSession();
+        ClientTaczGateway::getInstance().clearPackCache();
+    };
+    auto const join = [this, leave] {
+        leave();
+        // An integrated server shares this process and can see our own packet registry.
+        if (!ll::service::bedrock::getServerInstance()) mSession.join();
     };
     auto& bus = ll::event::EventBus::getInstance();
     mJoinListener = bus.emplaceListener<ll::event::client::ClientJoinLevelEvent>([join](auto&) { join(); });
-    mExitListener = bus.emplaceListener<ll::event::client::ClientExitLevelEvent>([this](auto&) {
-        mSession.exit();
-        bedrockops::covers::coverCache().endSession();
-        mUi.reset();
-        ClientTaczGateway::getInstance().clearPackCache();
+    mExitListener = bus.emplaceListener<ll::event::client::ClientExitLevelEvent>([leave](auto&) { leave(); });
+    mTickListener = bus.emplaceListener<ll::event::world::ClientLevelTickEvent>([this](auto&) {
+        mSession.tick();
+        if (!mActive) {
+            if (!mSession.active()) return;
+            if (!mUi.enable(mSelf.getModDir())) return;
+            bedrockops::covers::coverCache().beginSession(mSelf.getDataDir() / "cover-cache-v1");
+            mSession.syncCoverPolicy();
+            mActive = true;
+        }
+        mUi.tickAvatar();
     });
-    mTickListener = bus.emplaceListener<ll::event::world::ClientLevelTickEvent>([this](auto&) { mSession.tick(); mUi.tickAvatar(); });
     mEnabled = true;
     if (auto ci = ll::service::bedrock::getClientInstance(); ci && ci->getLocalPlayer()) join();
     mSelf.getLogger().info("BedrockOps (client) enabled");
@@ -80,6 +87,7 @@ bool ClientEntry::enable() {
 bool ClientEntry::disable() {
     if (!mEnabled) return true;
     mEnabled = false;
+    mActive = false;
     auto& bus = ll::event::EventBus::getInstance();
     for (auto* listener : {&mJoinListener, &mExitListener, &mTickListener})
         if (*listener) {

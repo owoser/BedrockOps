@@ -99,6 +99,8 @@ class ClientNetSession {
     void disable();
     void join();
     void exit();
+    bool active() const;
+    void syncCoverPolicy() const;
     void tick();
     [[nodiscard]] std::shared_ptr<ClientSnapshot const> snapshot() const;
 

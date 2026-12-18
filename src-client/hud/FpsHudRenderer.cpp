@@ -5,8 +5,12 @@
 #include "ui/UiRenderer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <format>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace gamemod_tacz::client {
@@ -55,12 +59,11 @@ void drawEnding(UiRenderer& r, HudSnapshot const& state, float y) {
         r.text({result.x + 8, line, result.w - 16, 15}, "全场最佳：" + mvp, Amber, .95f, Align::Center);
     }
 }
-void drawTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_point now) {
+void drawTeamTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_point now) {
     float const x = r.width * .5f - 104;
     float const mid = r.width * .5f;
-    bool const solo = state.mode == net::HudMode::FreeForAll;
-    auto const left = solo ? data::integer(state.objective, "selfScore") : state.blueScore;
-    auto const right = solo ? data::integer(state.objective, "leaderScore") : state.redScore;
+    auto const left = state.blueScore;
+    auto const right = state.redScore;
     int secs = std::clamp(state.timeRemainingSec, 0, 86400);
     if (state.phase == net::HudPhase::InGame && state.received != ClientClock::time_point{}) {
         auto const elapsed =
@@ -113,20 +116,41 @@ void drawTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_point no
         r.icon({x + 28, y, 14, 14}, "hud_bomb_plant.png", Amber, "!");
         r.drawProgressBar({x + 26, y + 13, 156, 2}, data::real(state.objective, "progress"), Amber);
         y += 18;
-    } else if (state.mode == net::HudMode::FreeForAll) {
-        auto const rank = data::integer(state.objective, "rank"), total = data::integer(state.objective, "total");
-        auto const fallback = data::field(state.objective, "selfScore").is_number_integer()
-                                  ? std::format("个人 {}  /  领先 {}", data::integer(state.objective, "selfScore"),
-                                                data::integer(state.objective, "leaderScore"))
-                                  : std::string("自由交战");
-        r.drawBadge({x + 44, y, 120, 15}, rank > 0 ? std::format("排名 {} / {}", rank, total) : fallback, Cyan);
-        y += 18;
     }
     if (state.spectator || state.phase == net::HudPhase::Spectating) {
         r.drawBadge({x + 50, y, 108, 14}, "观战模式", Amber);
         r.icon({x + 52, y, 14, 14}, "hud_spectate.png", Amber, "O");
     } else if (state.phase == net::HudPhase::Countdown || state.phase == net::HudPhase::RoundEnd) {
         r.drawBadge({x + 50, y, 108, 14}, state.phase == net::HudPhase::Countdown ? "部署中" : "回合结束", Amber);
+    }
+}
+void drawFadeProgress(UiRenderer& r, Rect bar, float ratio, float ghostFrom, float ghostAge, Color tint,
+                      bool fillFromLeft, float pulse, float breath) {
+    if (!(bar.w > 0.f && bar.h > 0.f)) return;
+    ratio = std::clamp(ratio, 0.f, 1.f);
+    ghostFrom = std::clamp(ghostFrom, 0.f, 1.f);
+    r.fill(bar, {.015f, .02f, .025f, .86f});
+    constexpr int segments = 20;
+    float const w = bar.w / static_cast<float>(segments);
+    auto const xAt = [&](int i) {
+        return fillFromLeft ? bar.x + static_cast<float>(i) * w : bar.x + bar.w - static_cast<float>(i + 1) * w;
+    };
+    for (int i = 0; i < segments; ++i) {
+        float const t = (static_cast<float>(i) + .5f) / static_cast<float>(segments);
+        float const a = ratio > t ? std::clamp((.18f + .80f * t) * (.90f + .20f * breath) +
+                                                    .16f * pulse * (.4f + .6f * t), 0.f, 1.f)
+                                  : .13f * (1.f - t);
+        r.fill({xAt(i), bar.y, w + .35f, bar.h}, faded(tint, a));
+    }
+    if (ratio > 0.f && bar.w >= 1.f) {
+        float const tip = fillFromLeft ? bar.x + bar.w * ratio - 1.f : bar.x + bar.w * (1.f - ratio);
+        r.fill({std::clamp(tip, bar.x, bar.x + bar.w - 1.f), bar.y, 1.5f, bar.h}, {1.f, 1.f, 1.f, .92f});
+    }
+    if (ghostAge >= 0.f && ghostAge < .60f && ratio > ghostFrom) {
+        float const a = fillFromLeft ? bar.x + bar.w * ghostFrom : bar.x + bar.w * (1.f - ghostFrom);
+        float const b = fillFromLeft ? bar.x + bar.w * ratio : bar.x + bar.w * (1.f - ratio);
+        r.fill({std::min(a, b), bar.y, std::abs(b - a), bar.h},
+               {1.f, 1.f, 1.f, .30f * (1.f - ghostAge / .60f)});
     }
 }
 void drawPersonal(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& p, ClientClock::time_point now) {
@@ -307,9 +331,361 @@ void drawScoreboard(UiRenderer& r, ScoreboardSnapshot const& scoreboard) {
 }
 } // namespace
 
+void FpsHudRenderer::drawTop(ui::UiRenderer& r, HudSnapshot const& state, HudPreferences const& prefs,
+                             ClientClock::time_point now) {
+    if (state.mode == net::HudMode::FreeForAll) drawFfaTop(r, state, prefs, now);
+    else {
+        if (mFfa.active) resetFfa();
+        drawTeamTop(r, state, now);
+    }
+}
+void FpsHudRenderer::drawFfaTop(ui::UiRenderer& r, HudSnapshot const& state, HudPreferences const& prefs,
+                                ClientClock::time_point now) {
+    constexpr Color gold{1.f, .81f, .31f}, cyan{.42f, .92f, 1.f}, ice{.82f, .97f, 1.f};
+    constexpr float pi = 3.14159265358979323846f;
+    auto const none = ClientClock::time_point{};
+    auto const ageOf = [&](ClientClock::time_point at) {
+        return at == none ? 1e9f : std::max(0.f, std::chrono::duration<float>(now - at).count());
+    };
+
+    auto const matchId = data::integer<std::int64_t>(state.objective, "matchId", 0);
+    if (!mFfa.active || mFfa.matchId != matchId || mFfa.roomCode != state.roomCode) {
+        resetFfa();
+        mFfa.active = true;
+        mFfa.matchId = matchId;
+        mFfa.roomCode = state.roomCode;
+    }
+    bool const inGame = state.phase == net::HudPhase::InGame;
+    if (!inGame) {
+        mFfa.initialized = false;
+        mFfa.rankAt = {};
+        mFfa.leadAt = {};
+        mFfa.leadKey.clear();
+    }
+
+    auto const& obj = state.objective;
+    auto const hasNumber = [&](std::string_view key) { return data::field(obj, key).is_number(); };
+    auto const hasText = [&](std::string_view key) { return data::field(obj, key).is_string(); };
+    auto const hasFlag = [&](std::string_view key) { return data::field(obj, key).is_boolean(); };
+    auto const value = [&](std::string_view key) { return std::max(0, data::integer(obj, key, 0)); };
+
+    int const target = std::max(0, state.targetScore);
+    int const total = value("total");
+    bool const spectator = state.spectator || state.phase == net::HudPhase::Spectating;
+    int const selfScore = value("selfScore");
+    int rawSelfRank = value("rank");
+    bool const selfKnown = !spectator && (rawSelfRank > 0 || hasText("selfName"));
+    int const selfRank = rawSelfRank > 0 || !selfKnown ? rawSelfRank
+                                                       : 1 + (hasNumber("leaderScore") && value("leaderScore") > selfScore);
+    std::string selfName = data::str(obj, "selfName");
+    if (selfKnown && selfName.empty()) selfName = "自己";
+
+    int const leaderScore = value("leaderScore");
+    std::string leaderName = data::str(obj, "leaderName");
+    if (leaderName.empty() && total > 0) leaderName = "领先者";
+    int const leaderRank = hasNumber("leaderRank") ? value("leaderRank") : (total > 0 ? 1 : 0);
+    int const secondScore = value("secondScore");
+    std::string secondName = data::str(obj, "secondName");
+    if (secondName.empty() && total > 1) secondName = "第二名";
+    int const secondRank = hasNumber("secondRank") ? value("secondRank")
+                                                    : (total > 1 ? (leaderScore > secondScore ? 2 : 1) : 0);
+    int opponentScore = value("opponentScore");
+    std::string opponentName = data::str(obj, "opponentName");
+    int opponentRank = value("opponentRank");
+    if (selfKnown && opponentName.empty() && total > 1) {
+        if (selfRank == 1) {
+            opponentName = secondName;
+            opponentScore = secondScore;
+            opponentRank = secondRank;
+        } else {
+            opponentName = leaderName;
+            opponentScore = leaderScore;
+            opponentRank = leaderRank;
+        }
+    }
+    if (opponentRank == 0 && !opponentName.empty()) opponentRank = selfRank == 1 ? secondRank : leaderRank;
+    bool const leaderExists = total > 0 && !leaderName.empty() && leaderRank > 0;
+    bool const secondExists = total > 1 && !secondName.empty();
+    bool const opponentExists = selfKnown && opponentRank > 0 && !opponentName.empty();
+    bool const leaderTied = hasFlag("leaderTied")
+                                ? data::boolean(obj, "leaderTied")
+                                : (secondExists && hasNumber("leaderScore") && hasNumber("secondScore") &&
+                                   leaderScore == secondScore);
+    bool const secondTied = hasFlag("secondTied") ? data::boolean(obj, "secondTied") : leaderTied;
+    bool const selfTied = hasFlag("selfTied")
+                              ? data::boolean(obj, "selfTied")
+                              : (selfKnown && ((leaderName != selfName && hasNumber("leaderScore") && leaderScore == selfScore) ||
+                                               (secondExists && secondName != selfName && hasNumber("secondScore") &&
+                                                secondScore == selfScore)));
+    bool const opponentTied = hasFlag("opponentTied")
+                                  ? data::boolean(obj, "opponentTied")
+                                  : (opponentExists && ((selfKnown && opponentScore == selfScore) ||
+                                                        (opponentName == leaderName && leaderTied) ||
+                                                        (secondExists && opponentName == secondName && secondTied)));
+
+    struct Slot {
+        std::string name, key;
+        int score = 0, rank = 0;
+        bool known = false, exists = false, self = false, tied = false;
+    };
+    auto const makeSlot = [](std::string name, std::string key, int score, int rank, bool known, bool exists,
+                             bool self, bool tied) {
+        return Slot{name, key, score, rank, known && exists, exists, self, tied};
+    };
+    Slot const selfSlot = makeSlot(selfName, "self", selfScore, selfRank, hasNumber("selfScore"), selfKnown,
+                                   selfKnown, selfTied);
+    Slot const leaderSlot = makeSlot(leaderName, "L:" + leaderName, leaderScore, leaderRank,
+                                     hasNumber("leaderScore"), leaderExists, false, leaderTied);
+    Slot const secondSlot = makeSlot(secondName, "S:" + secondName, secondScore, secondRank,
+                                     hasNumber("secondScore"), secondExists, false, secondTied);
+    Slot const opponentSlot = makeSlot(opponentName, "O:" + opponentName, opponentScore, opponentRank,
+                                       hasNumber("opponentScore"), opponentExists, false, opponentTied);
+    Slot const emptySlot = makeSlot("暂无对手", "", 0, 0, false, false, false, false);
+    Slot const waitingSlot = makeSlot("等待玩家", "", 0, 0, false, false, false, false);
+    Slot left = waitingSlot, right = emptySlot;
+    if (selfKnown && selfRank == 1) {
+        left = selfSlot;
+        if (opponentExists) right = opponentSlot;
+        else if (secondExists && secondName != selfName) right = secondSlot;
+    } else if (selfKnown) {
+        if (leaderExists) left = leaderSlot;
+        right = selfSlot;
+    } else {
+        if (leaderExists) left = leaderSlot;
+        if (secondExists) right = secondSlot;
+    }
+
+    int diff = 0;
+    if (selfKnown) {
+        if (selfRank == 1 && opponentExists && hasNumber("opponentScore")) diff = selfScore - opponentScore;
+        else if (selfRank != 1 && hasNumber("leaderScore")) diff = selfScore - leaderScore;
+    } else if (spectator && hasNumber("leaderScore") && hasNumber("secondScore") && secondExists) {
+        diff = leaderScore - secondScore;
+    } else if (hasNumber("scoreDiff")) {
+        diff = data::integer(obj, "scoreDiff", 0);
+    }
+
+    auto const ratioOf = [&](Slot const& slot) {
+        return target > 0 && slot.exists && slot.known
+                   ? std::clamp(static_cast<float>(slot.score) / static_cast<float>(target), 0.f, 1.f)
+                   : 0.f;
+    };
+    float const leftRatio = ratioOf(left), rightRatio = ratioOf(right);
+    bool const strictLead = left.exists && left.known &&
+                            ((!right.exists && left.score > 0) || (right.exists && right.known && left.score > right.score));
+    auto const initSide = [](FfaSideState& side, Slot const& slot, float ratio) {
+        side = {slot.key, slot.score, slot.rank, slot.exists && slot.known, ratio, ratio, {}, {}};
+    };
+    if (!inGame || !mFfa.initialized) {
+        mFfa.initialized = inGame;
+        initSide(mFfa.left, left, leftRatio);
+        initSide(mFfa.right, right, rightRatio);
+        mFfa.rankAt = {};
+        mFfa.leadAt = inGame && strictLead ? now : none;
+        mFfa.leadKey = inGame && strictLead ? left.key : std::string{};
+        mFfa.swapped = false;
+        mFfa.leftWasSelf = left.exists && left.self;
+    } else {
+        bool const leftChanged = left.key != mFfa.left.key;
+        bool const rightChanged = right.key != mFfa.right.key;
+        bool const rankChanged = leftChanged || rightChanged || (left.exists && left.rank != mFfa.left.rank) ||
+                                 (right.exists && right.rank != mFfa.right.rank);
+        if (rankChanged) {
+            mFfa.rankAt = now;
+            mFfa.swapped = leftChanged && rightChanged && left.exists && right.exists && left.self != mFfa.leftWasSelf;
+        }
+        bool const leftGain = left.exists && left.known &&
+                              ((!leftChanged && mFfa.left.known && left.score > mFfa.left.score) ||
+                               (left.self && !mFfa.leftWasSelf && mFfa.right.known && left.score > mFfa.right.score));
+        bool const rightGain = right.exists && right.known &&
+                               ((!rightChanged && mFfa.right.known && right.score > mFfa.right.score) ||
+                                (right.self && mFfa.leftWasSelf && mFfa.left.known && right.score > mFfa.left.score));
+        if (leftGain) mFfa.left.scoreAt = now;
+        else if (leftChanged) mFfa.left.scoreAt = {};
+        if (rightGain) mFfa.right.scoreAt = now;
+        else if (rightChanged) mFfa.right.scoreAt = {};
+
+        if (leftChanged || leftRatio < mFfa.left.progress - .0005f) {
+            mFfa.left.ghost = leftRatio;
+            mFfa.left.progressAt = {};
+        } else if (leftRatio > mFfa.left.progress + .0005f) {
+            mFfa.left.ghost = mFfa.left.progress;
+            mFfa.left.progressAt = now;
+        }
+        if (rightChanged || rightRatio < mFfa.right.progress - .0005f) {
+            mFfa.right.ghost = rightRatio;
+            mFfa.right.progressAt = {};
+        } else if (rightRatio > mFfa.right.progress + .0005f) {
+            mFfa.right.ghost = mFfa.right.progress;
+            mFfa.right.progressAt = now;
+        }
+        if (strictLead) {
+            if (mFfa.leadAt == none || mFfa.leadKey != left.key) {
+                mFfa.leadAt = now;
+                mFfa.leadKey = left.key;
+            }
+        } else {
+            mFfa.leadAt = {};
+            mFfa.leadKey.clear();
+        }
+        mFfa.left.key = left.key;
+        mFfa.left.score = left.score;
+        mFfa.left.rank = left.rank;
+        mFfa.left.known = left.exists && left.known;
+        mFfa.left.progress = leftRatio;
+        mFfa.right.key = right.key;
+        mFfa.right.score = right.score;
+        mFfa.right.rank = right.rank;
+        mFfa.right.known = right.exists && right.known;
+        mFfa.right.progress = rightRatio;
+        mFfa.leftWasSelf = left.exists && left.self;
+    }
+
+    float const breathWave = .5f - .5f * std::cos(
+        std::fmod(std::max(0.f, std::chrono::duration<float>(now.time_since_epoch()).count()), 1.5f) * (2.f * pi / 1.5f));
+    float const breathAmp = prefs.motion == 2 ? 1.f : prefs.motion == 1 ? .5f : 0.f;
+    float const rankMag = prefs.motion == 0 || mFfa.rankAt == none
+                              ? 0.f
+                              : std::pow(std::clamp(1.f - ageOf(mFfa.rankAt) / .42f, 0.f, 1.f), 2.f) *
+                                    (prefs.motion == 2 ? 1.f : .55f);
+    auto const bounceAt = [&](ClientClock::time_point at) {
+        float const t = ageOf(at) / .34f;
+        return prefs.motion == 0 || t >= 1.f ? 0.f
+                                              : std::sin(t * pi) * (1.f - .25f * t) *
+                                                    (prefs.motion == 2 ? 1.f : .55f);
+    };
+
+    float const mid = r.width * .5f;
+    std::string const targetText = target > 0 ? std::to_string(target) : "—";
+    float const centerW = std::clamp(66.f + 6.f * std::max(0, static_cast<int>(targetText.size()) - 3), 68.f, 92.f);
+    float const pingW = r.width < 710.f ? std::clamp(r.width / 2.f - 116.f, 56.f, 120.f) : 221.f;
+    float const maxTotal = std::clamp(r.width - (prefs.showPing ? 2.f * (pingW + 18.f) : 24.f), 196.f, 420.f);
+    float const gap = 8.f;
+    float const sideW = std::max(24.f, std::min(168.f, (maxTotal - centerW - 2.f * gap) * .5f));
+    float const slide = mFfa.swapped ? 8.f * rankMag : 0.f;
+    Rect const leftPanel{mid - centerW * .5f - gap - sideW + slide, 5.f, sideW, 46.f};
+    Rect const rightPanel{mid + centerW * .5f + gap - slide, 5.f, sideW, 46.f};
+
+    auto const drawCard = [&](Rect box, Slot const& slot, bool leftSide, Color accent, float bounce,
+                              float progress, float ghost, ClientClock::time_point progressAt) {
+        if (!(box.w > 0.f && box.h > 0.f)) return;
+        bool const near = slot.exists && slot.known && target > 0 && slot.score <= target && target - slot.score <= 5;
+        float const breath = near ? .42f + .58f * breathWave * breathAmp : 0.f;
+        r.fill(box, leftSide ? Color{.105f, .085f, .052f, .88f} : Color{.032f, .072f, .095f, .88f});
+        if (breath > 0.f) r.fill(box, faded(accent, .05f + .09f * breathWave * breathAmp));
+        r.fill({box.x, box.y, box.w, 1.f}, faded(accent, .28f + .38f * breath));
+        r.fill({box.x, box.y + box.h - 1.f, box.w, 1.f}, faded(accent, .22f + .32f * breath));
+        r.fill({leftSide ? box.x : box.x + box.w - 2.f, box.y, 2.f, box.h},
+               faded(accent, std::clamp(.74f + .20f * breath + .10f * rankMag, 0.f, .98f)));
+        if (rankMag > 0.f) r.fill(box, faded(accent, .09f * rankMag));
+        if (!slot.exists) {
+            r.text({box.x + 4.f, box.y + 7.f, box.w - 8.f, 14.f}, slot.name, Muted, .72f, Align::Center);
+            r.text({box.x + 4.f, box.y + 22.f, box.w - 8.f, 20.f}, "—", Muted, 1.08f, Align::Center);
+            return;
+        }
+        std::string const rankText = slot.rank > 0 ? (slot.tied ? std::format("#{}=", slot.rank)
+                                                                 : std::format("#{}", slot.rank))
+                                                   : "—";
+        float pillW = std::max(10.f, std::min(slot.tied ? 29.f : 21.f, box.w - 10.f));
+        float const pillX = leftSide ? box.x + 5.f : box.x + box.w - 5.f - pillW;
+        float const titleX = leftSide ? pillX + pillW + 4.f : box.x + 5.f;
+        float const titleW = leftSide ? box.x + box.w - 5.f - titleX : pillX - 4.f - titleX;
+        if (titleW > 0.f)
+            r.text({titleX, box.y + 4.f, titleW, 14.f}, slot.name, leftSide ? White : ice,
+                   box.w < 88.f ? .65f : .76f, leftSide ? Align::Left : Align::Right);
+        r.fill({pillX, box.y + 5.f, pillW, 13.f}, faded(accent, .24f + .12f * rankMag));
+        r.fill({leftSide ? pillX : pillX + pillW - 1.f, box.y + 5.f, 1.f, 13.f}, faded(accent, .86f));
+        r.text({pillX, box.y + 4.f, pillW, 15.f}, rankText, accent, .64f + .05f * rankMag, Align::Center);
+
+        std::string const scoreText = slot.known ? std::to_string(slot.score) : "—";
+        float scoreSize = scoreText.size() >= 5 ? 1.12f : scoreText.size() == 4 ? 1.22f : 1.40f;
+        scoreSize = scoreSize * (box.w < 70.f ? .88f : 1.f) + .22f * bounce +
+                    .055f * (near ? breathWave * breathAmp : 0.f);
+        float const scoreW = std::max(0.f, box.w - 12.f);
+        Rect const scoreRect{box.x + 6.f, box.y + 17.f - 2.2f * bounce, scoreW, 24.f};
+        r.text({scoreRect.x + 1.f, scoreRect.y + 1.f, scoreRect.w, scoreRect.h}, scoreText, {0.f, 0.f, 0.f, .78f},
+               scoreSize, leftSide ? Align::Left : Align::Right);
+        r.text(scoreRect, scoreText, near ? White : (slot.known ? (leftSide ? gold : ice) : Muted), scoreSize,
+               leftSide ? Align::Left : Align::Right);
+        if (target > 0 && box.w > 14.f)
+            drawFadeProgress(r, {box.x + 7.f, box.y + box.h - 4.f, box.w - 14.f, 3.f}, progress, ghost,
+                             prefs.motion == 0 ? 1e9f : ageOf(progressAt), accent, leftSide, bounce, breath);
+    };
+
+    float const centerX = mid - centerW * .5f;
+    r.fill({centerX, 5.f, centerW, 46.f}, {.028f, .038f, .046f, .88f});
+    r.fill({centerX, 5.f, 1.f, 46.f}, faded(White, .16f));
+    r.fill({centerX + centerW - 1.f, 5.f, 1.f, 46.f}, faded(White, .16f));
+    float const targetSize = targetText.size() >= 5 ? .98f : targetText.size() == 4 ? 1.08f : 1.28f;
+    r.text({centerX + 3.f, 8.f, centerW - 4.f, 21.f}, targetText, {0.f, 0.f, 0.f, .72f}, targetSize, Align::Center);
+    r.text({centerX + 2.f, 7.f, centerW - 4.f, 21.f}, targetText, target > 0 ? White : Muted, targetSize,
+           Align::Center);
+    int secs = std::clamp(state.timeRemainingSec, 0, 86400);
+    if (inGame && state.received != none)
+        secs = std::max(0, secs - std::max(0, static_cast<int>(
+            std::chrono::duration_cast<std::chrono::seconds>(now - state.received).count())));
+    r.text({centerX + 2.f, 26.f, centerW - 4.f, 13.f}, std::format("{:02}:{:02}", secs / 60, secs % 60),
+           {.76f, .82f, .86f}, .77f, Align::Center);
+    r.fill({mid - 23.f, 39.f, 46.f, 11.f}, {.015f, .02f, .025f, .90f});
+    r.text({mid - 23.f, 38.f, 46.f, 13.f}, std::format("{:+d}", diff), diff > 0 ? gold : diff < 0 ? ice : White,
+           .78f, Align::Center);
+
+    drawCard(leftPanel, left, true, gold, bounceAt(mFfa.left.scoreAt), mFfa.left.progress, mFfa.left.ghost,
+             mFfa.left.progressAt);
+    drawCard(rightPanel, right, false, cyan, bounceAt(mFfa.right.scoreAt), mFfa.right.progress, mFfa.right.ghost,
+             mFfa.right.progressAt);
+
+    if (strictLead && prefs.motion > 0 && mFfa.leadAt != none) {
+        float const phase = std::fmod(ageOf(mFfa.leadAt), 2.2f) / 2.2f;
+        float const amp = std::sin(phase * pi) * (prefs.motion == 2 ? 1.f : .5f) * (.70f + .45f * rankMag);
+        float const sweepX = leftPanel.x - 16.f + phase * (leftPanel.w + 32.f);
+        auto band = [&](float half, float alpha, Color color) {
+            float const x0 = std::max(leftPanel.x, sweepX - half), x1 = std::min(leftPanel.x + leftPanel.w, sweepX + half);
+            if (x1 > x0) r.fill({x0, leftPanel.y + 1.f, x1 - x0, leftPanel.h - 2.f}, faded(color, alpha * amp));
+        };
+        band(13.f, .08f, gold);
+        band(6.f, .11f, White);
+        band(2.f, .16f, White);
+    }
+
+    if (state.phase == net::HudPhase::MatchEnd) {
+        drawEnding(r, state, 54.f);
+        return;
+    }
+    std::string label;
+    Color tint = cyan;
+    if (selfKnown) {
+        if (total <= 1) {
+            label = "单人 · 暂无对手";
+            tint = Muted;
+        } else {
+            label = selfTied ? std::format("并列第 {} / {} 人", selfRank, total)
+                             : std::format("排名 {} / {}", selfRank, total);
+            tint = selfRank == 1 ? gold : cyan;
+        }
+    } else if (spectator) {
+        label = total > 0 ? std::format("观战 · {} 人", total) : "个人死斗";
+        tint = Amber;
+    } else {
+        label = total > 0 ? std::format("个人死斗 · {} 人", total) : "个人死斗";
+    }
+    float const badgeW = std::min(230.f, std::max(0.f, r.width - 16.f));
+    if (badgeW > 0.f) r.drawBadge({mid - badgeW * .5f, 54.f, badgeW, 14.f}, label, tint);
+    if (spectator) {
+        r.drawBadge({mid - 54.f, 71.f, 108.f, 14.f}, "观战模式", Amber);
+        r.icon({mid - 52.f, 71.f, 14.f, 14.f}, "hud_spectate.png", Amber, "O");
+    } else if (state.phase == net::HudPhase::Countdown || state.phase == net::HudPhase::RoundEnd) {
+        r.drawBadge({mid - 54.f, 71.f, 108.f, 14.f},
+                    state.phase == net::HudPhase::Countdown ? "部署中" : "回合结束", Amber);
+    }
+}
+void FpsHudRenderer::resetFfa() {
+    mFfa = {};
+}
 void FpsHudRenderer::reset() {
     mLastFrame = {};
     mFps = 0;
+    resetFfa();
 }
 void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bool allowModify, std::string_view returnKey) const {
     constexpr float y = 8.f, h = 22.f;
@@ -340,7 +716,11 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
         auto const fps = 1.f / dt;
         mFps = mFps > 0 ? std::lerp(mFps, fps, .10f) : fps;
     }
-    if (!s.accepted || !s.hudActive || (modal && !p.overlayWithModal)) return;
+    if (!s.accepted || !s.hudActive) {
+        resetFfa();
+        return;
+    }
+    if (modal && !p.overlayWithModal) return;
     if (p.showPing) {
         constexpr float margin = 6.f, cardH = 16.f;
         bool const compact = s.hud.phase >= net::HudPhase::Countdown && r.width < 710;
@@ -357,11 +737,14 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
                    std::format("抖动 {} 毫秒 · {} 帧",s.jitterMs,static_cast<int>(std::round(mFps))),Muted);
         }
     }
-    if (s.hud.phase < net::HudPhase::Countdown) return;
+    if (s.hud.phase < net::HudPhase::Countdown) {
+        resetFfa();
+        return;
+    }
     // A correlated personal end scene is owned by ClientUiHost. Keep the compact legacy result for
     // observers or when no personal receipt arrived; do not resurrect it after an explicit skip.
     bool const personalEnding = s.hud.phase == net::HudPhase::MatchEnd && s.settlement.payload;
-    if (!personalEnding) drawTop(r, s.hud, now);
+    if (!personalEnding) drawTop(r, s.hud, p, now);
     bool const showCombatFeedback = s.hud.phase != net::HudPhase::MatchEnd;
     if (showCombatFeedback) drawFeed(r, s, now);
     if (showCombatFeedback && !s.hud.spectator && !scoreboardHeld && !modal) drawPersonal(r,s,p,now);

@@ -259,7 +259,9 @@ void ClientUiHost::Impl::roomLobby(UiRenderer& r, Rect a, ClientSnapshot const& 
                 r.fill({b.x + pad + 1.f, bottom + 5.f, 2.5f, 2.5f}, tint);
                 auto const stateW = b.w * .41f;
                 r.text({b.x + pad + 6.f, bottom, stateW - pad - 6.f, 13.f}, stage, tint, .86f);
-                auto const lockLabel = locked ? "密码房" : "免密码";
+                int const cap = integer(v, "maxPlayers", 16);
+                auto const lockLabel = locked ? std::string("密码房") : str(v,"mode") == "ffa" ?
+                    std::string("混战") : std::format("{}v{}",cap/2,cap/2);
                 auto const roster = std::format("{}  {}/{} 人", lockLabel, integer(v, "playerCount"), integer(v, "maxPlayers", 16));
                 auto const rosterWidth = b.w - stateW - pad - 1.f;
                 auto const iconW = !locked || b.w < 183.f ? 0.f : 10.f;

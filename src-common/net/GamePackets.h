@@ -17,7 +17,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:rtt_ping";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Server;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint32_t seq              = 0;
     std::int64_t  clientSendMonoMs = 0;
@@ -39,7 +39,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:rtt_pong";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint32_t seq              = 0;
     std::int64_t  clientSendMonoMs = 0;
@@ -63,7 +63,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:ui_open_screen";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint8_t screenKind = static_cast<std::uint8_t>(ScreenKind::PlayerHub);
     std::string  contextJson;
@@ -85,7 +85,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:room_action";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Server;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint8_t action = static_cast<std::uint8_t>(RoomActionType::RequestList);
     std::string  payloadJson;
@@ -107,7 +107,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:room_state_sync";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint8_t syncKind = static_cast<std::uint8_t>(RoomSyncKind::RoomList);
     std::string  payloadJson;
@@ -129,7 +129,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:gunsmith_sync";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::string catalogAndLoadoutsJson;
 
@@ -150,7 +150,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:gunsmith_action";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Server;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint8_t action = static_cast<std::uint8_t>(GunsmithActionType::RequestSync);
     std::string  payloadJson;
@@ -172,7 +172,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:economy_sync";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint8_t syncKind = static_cast<std::uint8_t>(EconomySyncKind::ShopCatalog);
     std::string  payloadJson;
@@ -194,7 +194,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:economy_action";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Server;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint8_t action = static_cast<std::uint8_t>(EconomyActionType::RequestCatalog);
     std::string  payloadJson;
@@ -216,7 +216,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:hud_match_state";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::uint8_t phase            = static_cast<std::uint8_t>(HudPhase::None);
     std::uint8_t mode             = static_cast<std::uint8_t>(HudMode::TeamDeathmatch);
@@ -246,7 +246,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:kill_feed";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::string   killerName;
     std::uint8_t  killerTeam  = 0;
@@ -277,7 +277,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:scoreboard";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     std::string  roomName;
     std::string  roomCode;
@@ -304,7 +304,7 @@ public:
     static constexpr std::string_view        CustomPacketId = "bedrockops:hit_marker";
     static constexpr uint                    PacketVersion  = kProtocolVersion;
     static constexpr ll::network::PacketSide Side           = ll::network::PacketSide::Client;
-    static constexpr bool                    Optional       = false;
+    static constexpr bool                    Optional       = kOptionalForPeer;
 
     bool  isHeadshot = false;
     bool  isKill     = false;
@@ -322,19 +322,19 @@ public:
     [[nodiscard]] ::Bedrock::Result<void> read(::ReadOnlyBinaryStream& stream) override;
 };
 
-static_assert(!RttPingPacket::Optional && RttPingPacket::PacketVersion == kProtocolVersion);
-static_assert(!RttPongPacket::Optional && RttPongPacket::PacketVersion == kProtocolVersion);
-static_assert(!UiOpenScreenPacket::Optional && UiOpenScreenPacket::PacketVersion == kProtocolVersion);
-static_assert(!RoomActionPacket::Optional && RoomActionPacket::PacketVersion == kProtocolVersion);
-static_assert(!RoomStateSyncPacket::Optional && RoomStateSyncPacket::PacketVersion == kProtocolVersion);
-static_assert(!GunsmithSyncPacket::Optional && GunsmithSyncPacket::PacketVersion == kProtocolVersion);
-static_assert(!GunsmithActionPacket::Optional && GunsmithActionPacket::PacketVersion == kProtocolVersion);
-static_assert(!EconomySyncPacket::Optional && EconomySyncPacket::PacketVersion == kProtocolVersion);
-static_assert(!EconomyActionPacket::Optional && EconomyActionPacket::PacketVersion == kProtocolVersion);
-static_assert(!HudMatchStatePacket::Optional && HudMatchStatePacket::PacketVersion == kProtocolVersion);
-static_assert(!KillFeedEventPacket::Optional && KillFeedEventPacket::PacketVersion == kProtocolVersion);
-static_assert(!ScoreboardSnapshotPacket::Optional && ScoreboardSnapshotPacket::PacketVersion == kProtocolVersion);
-static_assert(!HitMarkerEventPacket::Optional && HitMarkerEventPacket::PacketVersion == kProtocolVersion);
+static_assert(RttPingPacket::Optional == kOptionalForPeer && RttPingPacket::PacketVersion == kProtocolVersion);
+static_assert(RttPongPacket::Optional == kOptionalForPeer && RttPongPacket::PacketVersion == kProtocolVersion);
+static_assert(UiOpenScreenPacket::Optional == kOptionalForPeer && UiOpenScreenPacket::PacketVersion == kProtocolVersion);
+static_assert(RoomActionPacket::Optional == kOptionalForPeer && RoomActionPacket::PacketVersion == kProtocolVersion);
+static_assert(RoomStateSyncPacket::Optional == kOptionalForPeer && RoomStateSyncPacket::PacketVersion == kProtocolVersion);
+static_assert(GunsmithSyncPacket::Optional == kOptionalForPeer && GunsmithSyncPacket::PacketVersion == kProtocolVersion);
+static_assert(GunsmithActionPacket::Optional == kOptionalForPeer && GunsmithActionPacket::PacketVersion == kProtocolVersion);
+static_assert(EconomySyncPacket::Optional == kOptionalForPeer && EconomySyncPacket::PacketVersion == kProtocolVersion);
+static_assert(EconomyActionPacket::Optional == kOptionalForPeer && EconomyActionPacket::PacketVersion == kProtocolVersion);
+static_assert(HudMatchStatePacket::Optional == kOptionalForPeer && HudMatchStatePacket::PacketVersion == kProtocolVersion);
+static_assert(KillFeedEventPacket::Optional == kOptionalForPeer && KillFeedEventPacket::PacketVersion == kProtocolVersion);
+static_assert(ScoreboardSnapshotPacket::Optional == kOptionalForPeer && ScoreboardSnapshotPacket::PacketVersion == kProtocolVersion);
+static_assert(HitMarkerEventPacket::Optional == kOptionalForPeer && HitMarkerEventPacket::PacketVersion == kProtocolVersion);
 
 void ensureAllGamePacketsRegistered();
 

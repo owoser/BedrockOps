@@ -82,7 +82,7 @@ void ClientUiHost::Impl::drawCreateRoom(UiRenderer& r, ClientSnapshot const& s) 
                 auto const choices = std::ranges::count(playTemplateModes(item), true);
                 r.text({textX, cell.y + 2.f, textW, cell.h * .51f - 1.f}, name, ready ? White : Muted, 1.f);
                 r.text({textX, cell.y + cell.h * .51f, textW, cell.h * .49f - 2.f},
-                       ready ? std::format("{} 人 · {} 种模式", integer(item, "maxPlayers", 16), choices) :
+                       ready ? std::format("{}–{} 人 · {} 种模式", integer(item, "minPlayers", 2), integer(item, "maxPlayers", 16), choices) :
                                boolean(item, "maintenance") ? "维护中" : "不可用", Muted, .87f);
             });
         }

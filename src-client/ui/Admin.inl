@@ -95,6 +95,7 @@ Json adminForm(std::string_view form) {
 
 void ClientUiHost::Impl::resetAdminPage() {
     resetAdminCoverEditor();
+    roomRulesTemplate.clear();
     editingAppearance = false;
     appearanceRequest.clear();
     resetBotSettings();
@@ -764,6 +765,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                    tabW - 2.f, 17.f},
                   adminTabLabels[static_cast<std::size_t>(i)], adminTab == target, [this, target] {
                       if (adminTab == target) return;
+                      roomRulesTemplate.clear();
                       blur();
                       adminTabOffsets[static_cast<std::size_t>(adminTab)] =
                           (editingAppearance || editingBotSettings) ? 0 : listOffset;
@@ -786,6 +788,62 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                Amber, .86f, Align::Right);
         a.y += 24.f;
         a.h -= 24.f;
+    }
+    if (adminTab == AdminTab::Templates && !roomRulesTemplate.empty()) {
+        auto const& maps = list(s.admin, "templates");
+        auto const it = std::ranges::find_if(maps, [&](auto const& m) { return str(m, "id") == roomRulesTemplate; });
+        if (it == maps.end() || field(*it, "roomRules") != originalRules) {
+            roomRulesTemplate.clear();
+            notify("地图规则已更新，请重新打开");
+            return;
+        }
+        auto const& defaults = field(s.admin, "config");
+        auto const& options = list(*it, "modes");
+        bool const team = std::ranges::any_of(options, [](Json const& m) { return m != "ffa"; });
+        auto effective = [&](char const* k) {
+            int v = integer(draftRules, k);
+            return v ? v : integer(defaults, k);
+        };
+        auto const limit = effective("maxPlayers");
+        bool const valid = effective("minPlayers") <= limit && (!team || limit % 2 == 0);
+        rows(r, a, 7, 24.f, [&](int i, Rect b) {
+            auto const x = b.x, y = b.y, w = b.w;
+            if (i == 0) {
+                r.text(b, "房间规则  /  " + str(*it, "displayName") + "  ·  仅新房间生效", White, .91f);
+            } else if (i <= 4) {
+                struct Rule { char const *key, *label; int lo, hi, step; };
+                Rule const rules[]{{"minPlayers","最低开局人数",2,64,1}, {"maxPlayers","参战上限",2,64,team ? 2 : 1},
+                                   {"targetScore","目标分",1,10000,1}, {"matchDurationSec","时长（秒）",30,3600,30}};
+                auto const rule = rules[i-1];
+                auto const value = effective(rule.key);
+                auto const custom = integer(draftRules, rule.key) != 0;
+                r.text({x,y,w-141,18}, rule.label, White, .85f);
+                button(r,{x+w-140,y,49,18},custom ? "自定义" : "继承", [this,rule,value,custom] {
+                    draftRules[rule.key] = custom ? 0 : value;
+                },allowed,custom ? Amber : Cyan);
+                button(r,{x+w-87,y,19,18},"−",[this,rule,value] {
+                    draftRules[rule.key] = std::max(rule.lo,value-rule.step);
+                },allowed && value>rule.lo);
+                r.text({x+w-67,y,47,18},std::to_string(value),custom ? White : Muted,.88f,Align::Center);
+                button(r,{x+w-19,y,19,18},"+",[this,rule,value] {
+                    draftRules[rule.key] = std::min(rule.hi,value+rule.step);
+                },allowed && value<rule.hi);
+            } else if (i == 5) {
+                auto const hint = team ? std::format("每队上限 {} 人",limit/2) : std::format("个人死斗 · {} 人",limit);
+                r.text(b,valid ? hint + "  ·  AI 占参战名额" : "请核对人数范围和团队偶数上限",valid ? Cyan : Amber,.84f);
+            } else {
+                float const width = w/3.f;
+                button(r,{x,y,width-3,18},"返回",[this]{roomRulesTemplate.clear(); listOffset=0;});
+                button(r,{x+width,y,width-3,18},"全部继承",[this]{for(auto& v:draftRules) v=0;},allowed);
+                button(r,{x+2*width,y,width-3,18},"保存规则",[this]{
+                    adminCommand({{"op","template_room_rules"},{"id",roomRulesTemplate},
+                                  {"expected",originalRules},{"rules",draftRules}});
+                    roomRulesTemplate.clear();
+                    listOffset=0;
+                },allowed && valid && draftRules!=originalRules,Amber);
+            }
+        });
+        return;
     }
     if (adminTab == AdminTab::Armory) {
         adminCatalog(r, a, s, allowed && !boolean(field(s.admin, "setup"), "active"));
@@ -1041,9 +1099,9 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
 
     auto const& entries = list(s.admin, templatesPage ? "templates" : rooms ? "rooms" : "kits");
     bool const compact = a.w < 430.f;
-    bool const stacked = compact || (templatesPage && a.w < 615.f);
-    auto const actionColumns = templatesPage && a.w < 330.f ? 3 : templatesPage ? 6 : rooms ? 2 : 1;
-    auto const step = templatesPage ? (actionColumns == 3 ? 74.f : stacked ? 61.f : 50.f) : stacked ? 48.f : 44.f;
+    bool const stacked = compact || (templatesPage && a.w < 680.f);
+    auto const actionColumns = templatesPage && a.w < 390.f ? 3 : templatesPage ? 7 : rooms ? 2 : 1;
+    auto const step = templatesPage ? (actionColumns == 3 ? 91.f : stacked ? 61.f : 50.f) : stacked ? 48.f : 44.f;
     auto const configRows = rooms ? (compact ? 2 : 1) : 0;
     auto const headerRows = configRows + (deferTemplateToolbar ? 1 : 0);
     if (entries.empty() && headerRows == 0) r.text({a.x, a.y, a.w, 19.f}, "暂无条目", Muted, .86f, Align::Center);
@@ -1084,7 +1142,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
         auto const id = str(item, rooms ? "roomId" : "id");
         auto const name = str(item, rooms ? "roomName" : "displayName", id);
         auto const valid = !id.empty();
-        auto const buttons = templatesPage ? 6 : rooms ? 2 : 1;
+        auto const buttons = templatesPage ? 7 : rooms ? 2 : 1;
         auto const actionW = templatesPage ? 62.f : 64.f;
         auto const at = [&](int n) {
             if (stacked) {
@@ -1148,6 +1206,12 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             };
             rule(2, "爆炸", "allowExplosionDestroy");
             rule(3, "碎玻璃", "allowGlassBreak");
+            button(r, at(6), "房间规则", [this,id,rules=field(item,"roomRules")] {
+                roomRulesTemplate=id;
+                originalRules=draftRules=rules;
+                listOffset=0;
+                blur();
+            }, valid && allowed && field(item,"roomRules").is_object(), Cyan);
             confirm(at(4), "删除", "确认删除 " + id + "？", {{"op", "template_delete"}, {"id", id}}, valid && !inUse);
             button(r, at(5), "配置封面", [this, id] { openAdminCoverEditor(id); },
                    valid && coverEditorAuthorized(s) && adminRequestId.empty(), Amber);
