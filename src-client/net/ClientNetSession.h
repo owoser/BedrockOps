@@ -72,7 +72,7 @@ struct ClientSnapshot {
     bool joined = false, accepted = false, hudActive = false;
     std::uint32_t serverCapabilities = 0;
     std::string shopCatalogHash;
-    int pingMs = -1, jitterMs = 0;
+    int pingMs = -1, jitterMs = 0, tps100 = -1, mspt100 = -1;
     std::uint64_t screenRevision = 0, gunsmithRevision = 0, hostRevision = 0;
     std::uint64_t roomFeedbackSeq = 0, purchaseResultSeq = 0;
     ClientClock::time_point roomFeedbackReceived{}, purchaseResultReceived{};
@@ -82,6 +82,7 @@ struct ClientSnapshot {
     Json gunsmith, shop, inventory, purchaseResult;
     HudSnapshot hud;
     std::deque<KillFeedLine> feed;
+    ClientClock::time_point feedShiftAt{};
     ScoreboardSnapshot scoreboard;
     HitMarker hit;
     std::deque<CombatEvent> combat;

@@ -315,6 +315,8 @@ struct ClientNetSession::Impl {
         ping = first ? sample : ping + (sample - ping) * 0.25;
         state.pingMs = static_cast<int>(std::lround(ping));
         state.jitterMs = static_cast<int>(std::lround(jitter));
+        state.tps100 = packet.tps100 >= 0 && packet.tps100 <= 100000 ? packet.tps100 : -1;
+        state.mspt100 = packet.mspt100 >= 0 && packet.mspt100 <= 6000000 ? packet.mspt100 : -1;
         lastRtt = rtt;
         lastPongAt = now;
     }
@@ -631,6 +633,7 @@ struct ClientNetSession::Impl {
         auto const phase = static_cast<net::HudPhase>(packet.phase);
         if (!hasMatchHud(phase) || (!state.hud.roomCode.empty() && state.hud.roomCode != packet.roomCode)) {
             state.feed.clear();
+            state.feedShiftAt = {};
             state.hit = {};
             if (state.scoreboard.roomCode != packet.roomCode || packet.roomCode.empty()) state.scoreboard = {};
         }
@@ -677,7 +680,11 @@ struct ClientNetSession::Impl {
 
     void receive(net::KillFeedEventPacket const& packet) {
         if (!hasMatchHud(state.hud.phase)) return;
-        if (state.feed.size() == 5) state.feed.pop_front();
+        if (state.feed.size() == 5) {
+            auto const now = ClientClock::now();
+            state.feedShiftAt = std::min(now, state.feed.front().received + 4805ms);
+            state.feed.pop_front();
+        }
         state.feed.push_back({packet.killerName, packet.victimName, packet.weaponGunId, packet.weaponDisplayName,
                               packet.killerTeam, packet.victimTeam, packet.killerIsBot, packet.victimIsBot,
                               packet.isHeadshot, packet.isWallbang, ClientClock::now()});
@@ -883,6 +890,7 @@ void ClientNetSession::tick() {
         if (m->state.pingMs >= 0 && now - m->lastPongAt > 4s) {
             m->state.pingMs = -1;
             m->state.jitterMs = 0;
+            m->state.tps100 = m->state.mspt100 = -1;
             m->published.reset();
         }
 
@@ -893,7 +901,8 @@ void ClientNetSession::tick() {
             hello->protocolVersion = net::kProtocolVersion;
             hello->capabilityFlags =
                 net::CapabilityFlags::kUiNative | net::CapabilityFlags::kFpsHud | net::CapabilityFlags::kRttProbe |
-                net::CapabilityFlags::kMapPresentation | net::CapabilityFlags::kCombatFeedback;
+                net::CapabilityFlags::kMapPresentation | net::CapabilityFlags::kCombatFeedback |
+                net::CapabilityFlags::kTickStats;
             if (m->tacz) hello->capabilityFlags |= net::CapabilityFlags::kTaczSdk;
         } else if (canPing && m->state.accepted && (m->state.serverCapabilities & net::CapabilityFlags::kRttProbe) &&
                    now >= m->nextPing) {

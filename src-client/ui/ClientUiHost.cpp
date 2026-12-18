@@ -1720,6 +1720,12 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         else {
             auto framePrefs = prefs;
             framePrefs.motion = style.motion;
+            if (framePrefs.compass && s.hud.phase >= net::HudPhase::Countdown) {
+                auto const* player = ci->getLocalPlayer();
+                if (player && std::isfinite(player->getRotation().y))
+                    framePrefs.heading = std::fmod(std::fmod(player->getRotation().y + 180.f, 360.f) + 360.f, 360.f);
+                else framePrefs.compass = false;
+            }
             // Fullscreen companion pages are opaque. Any opt-in HUD summary is painted
             // in the shell header, not behind the controls. The scoreboard shortcut still shows full scores.
             framePrefs.overlayWithModal = false;

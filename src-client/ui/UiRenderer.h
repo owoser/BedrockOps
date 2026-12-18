@@ -67,6 +67,7 @@ class UiRenderer {
     void drawTooltip();
     // Logical line-box height using the same bitmap scale as text(). Padding is in physical pixels.
     [[nodiscard]] float textLineHeight(float size = 1.f, float paddingPixels = 2.f) const;
+    [[nodiscard]] float textWidth(std::string_view label, float size, float height) const;
     void fill(Rect r, Color color);
     void text(Rect r, std::string_view label, Color tint = White, float size = 1, Align align = Align::Left);
     void transientText(Rect r, std::string_view label, Color tint, float size);

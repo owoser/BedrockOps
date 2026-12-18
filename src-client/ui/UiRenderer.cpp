@@ -215,6 +215,10 @@ float UiRenderer::fitTextSize(float size, float boxGuiHeight, float wrapHeight) 
     auto const availablePixels = std::floor(boxGuiHeight * mScale / wrapHeight);
     return availablePixels >= 1.f ? std::min(desired, availablePixels / mScale) : 0.f;
 }
+float UiRenderer::textWidth(std::string_view label, float size, float boxHeight) const {
+    auto const scale = fitTextSize(size, boxHeight * mLogicalScale, mFont.getWrapHeight());
+    return scale > 0.f ? std::ceil(mFont.getLineLength(safeLabel(label), scale, false) / mLogicalScale) : 0.f;
+}
 void UiRenderer::text(Rect r, std::string_view label, Color c, float size, Align align) {
     textImpl(r, label, c, size, align, false);
 }

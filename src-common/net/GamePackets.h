@@ -45,6 +45,8 @@ public:
     std::int64_t  clientSendMonoMs = 0;
     std::int64_t  serverRecvMonoMs = 0;
     std::uint32_t peerRttMs        = 0;
+    // Optional signed hundredths, omitted for legacy peers.
+    std::int32_t tps100 = -1, mspt100 = -1;
 
     RttPongPacket()
     : PacketBase(

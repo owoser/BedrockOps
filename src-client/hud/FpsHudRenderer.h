@@ -20,7 +20,10 @@ struct HudPreferences {
     int motion = 2;
     bool overlayWithModal = false;
     bool showPing = true;
-    bool pingRight = false;
+    bool pingRight = true;
+    bool compass = true;
+    int compassLayout = 2; // A above, B below, C between scores
+    float heading = 0.f; // Frame-only, clockwise from north.
 };
 class FpsHudRenderer {
   public:

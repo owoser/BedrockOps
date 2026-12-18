@@ -59,7 +59,92 @@ void drawEnding(UiRenderer& r, HudSnapshot const& state, float y) {
         r.text({result.x + 8, line, result.w - 16, 15}, "全场最佳：" + mvp, Amber, .95f, Align::Center);
     }
 }
-void drawTeamTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_point now) {
+void shadowLabel(UiRenderer& r, Rect b, std::string_view label, Color tint, float size, Align align = Align::Center) {
+    r.text({b.x + 1, b.y + 1, b.w, b.h}, label, {0, 0, 0, tint.a * .8f}, size, align);
+    r.text(b, label, tint, size, align);
+}
+
+float metricsWidth(float width) { return width >= 740 ? 176.f : width >= 540 ? 122.f : 68.f; }
+struct TopLayout {
+    float available, tape, offset, extra;
+    bool split;
+};
+TopLayout topLayout(float width, HudPreferences const& p, bool ending) {
+    float const available = width - (p.showPing ? 2 * (metricsWidth(width) + 12) : 16);
+    if (!p.compass || ending) return {available, 0, 0, 0, false};
+    bool const split = p.compassLayout == 2;
+    float const tape =
+        split ? std::clamp(available - 176.f, 106.f, 236.f) : std::min(available, p.compassLayout == 0 ? 360.f : 320.f);
+    return {available, tape, p.compassLayout == 0 ? 30.f : 0.f, split ? 0.f : 30.f, split};
+}
+
+void drawCompass(UiRenderer& r, HudPreferences const& p, TopLayout const& layout, bool ffa) {
+    if (!layout.tape) return;
+    constexpr std::string_view names[]{"北", "东北", "东", "东南", "南", "西南", "西", "西北"};
+    constexpr Color gold{1, .82f, .38f};
+    float const mid = r.width * .5f, y = p.compassLayout == 1 ? (ffa ? 54.f : 42.f) : 5.f;
+    float const half = layout.tape * .5f;
+    float const scale = layout.tape / (layout.split ? 90.f : 120.f);
+    // Work on unwrapped degrees so the tape is continuous across north.
+    int const base = static_cast<int>(p.heading / 5) * 5;
+    for (int a = base - 60; a <= base + 60; a += 5) {
+        float const dx = (a - p.heading) * scale, dist = std::abs(dx);
+        if (dist >= half) continue;
+        int const bearing = (a + 360) % 360;
+        bool const cardinal = bearing % 45 == 0, numbered = bearing % 15 == 0;
+        float const fade = std::clamp((half - dist) / (half * .24f), 0.f, 1.f);
+        float const h = cardinal ? 9.f : numbered ? 6.f : 3.f;
+        float const x = mid + dx;
+        if (dist > 2) {
+            r.fill({x, y + 10 - h, 1, h}, {0, 0, 0, .55f * fade});
+            r.fill({x - 1, y + 9 - h, 1, h}, faded(White, fade));
+        }
+        if (layout.tape < 160 || !numbered || dist < 23 || dist > half - 9 || (!cardinal && scale < 1.65f)) continue;
+        auto const label = cardinal ? std::string(names[bearing / 45]) : std::to_string(bearing);
+        auto const alpha = fade * std::clamp((dist - 23) / 7.f, 0.f, 1.f);
+        shadowLabel(r, {x - 13, y + 9, 26, 14}, label, faded(bearing == 0 ? Cyan : White, alpha),
+                    cardinal ? .83f : .72f);
+    }
+    for (int i = 0; i < 3; ++i)
+        r.fill({mid - 3 + i, y + i, 7.f - 2 * i, 1}, gold);
+    r.fill({mid, y + 3, 1, 6}, gold);
+    auto const direction = static_cast<int>((p.heading + 22.5f) / 45.f) % 8;
+    // A short tape can hide both adjacent cardinals. Keep the bearing readable.
+    auto const degrees = std::format("{:03}°", std::lround(p.heading) % 360);
+    if (layout.tape < 160)
+        shadowLabel(r, {mid - 25, y + 9, 50, 15}, std::format("{} {}", names[direction], degrees), gold, .78f);
+    else
+        shadowLabel(r, {mid - 18, y + 9, 36, 15}, degrees, gold, .98f);
+}
+
+void drawMetrics(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& p, float fps) {
+    auto const w = metricsWidth(r.width), x = p.pingRight ? r.width - w - 6 : 6.f;
+    Color const ping = s.pingMs < 0 ? Muted : s.pingMs <= 60 ? Green : s.pingMs <= 120 ? Amber : Red;
+    Color const tps = s.tps100 < 0 ? Muted : s.tps100 >= 1900 ? Green : s.tps100 >= 1600 ? Amber : Red;
+    Color const mspt = s.mspt100 < 0 ? Muted : s.mspt100 < 3500 ? Green : s.mspt100 <= 5000 ? Amber : Red;
+    auto const number = [](int n) { return n < 0 ? std::string("—") : std::to_string(n); };
+    auto const decimal = [](int n) { return n < 0 ? std::string("—") : std::format("{:.1f}", n / 100.); };
+    auto const field = [&](float dx, int row, float width, std::string_view name, std::string const& value,
+                           Color tint) {
+        float const y = 5.f + 13 * row;
+        float const label = name == "MSPT" ? 25.f : 19.f;
+        shadowLabel(r, {x + dx, y, label, 13}, name, {.84f, .89f, .91f}, .75f, Align::Left);
+        shadowLabel(r, {x + dx + label, y, width - label, 13}, value, tint, .79f, Align::Right);
+    };
+    r.icon({x, 5, 12, 13}, pingIcon(s.pingMs), ping, "|", true);
+    shadowLabel(r, {x + 13, 5, 44, 13}, number(s.pingMs) + " ms", ping, .8f, Align::Right);
+    bool const small = w < 100, wide = w > 140;
+    field(small ? 0 : 62, small ? 1 : 0, small ? w : 53, "JIT", number(s.pingMs < 0 ? -1 : s.jitterMs), White);
+    field(wide ? 122 : 0, wide ? 0 : 2,
+          wide    ? 54
+          : small ? w
+                  : 52,
+          "FPS", number(fps > 0 ? static_cast<int>(std::round(fps)) : -1), White);
+    field(0, small ? 3 : 1, wide ? 72 : small ? w : 52, "TPS", decimal(s.tps100), tps);
+    field(wide ? 86 : small ? 0 : 56, small ? 4 : 1, wide ? 90 : small ? w : 66, "MSPT", decimal(s.mspt100), mspt);
+}
+
+void drawTeamTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_point now, TopLayout const& layout) {
     float const x = r.width * .5f - 104;
     float const mid = r.width * .5f;
     auto const left = state.blueScore;
@@ -73,18 +158,25 @@ void drawTeamTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_poin
     bool const goal = state.targetScore > 0;
     auto const time = std::format("{:02}:{:02}", secs / 60, secs % 60);
     auto const center = goal ? std::to_string(state.targetScore) : time;
-    float const gap = std::max(20.f, 6.f + center.size() * 4.5f);
-    r.artwork({mid-gap-82, 6, 82, 20}, "score_teal.png");
-    r.artwork({mid+gap, 6, 82, 20}, "score_orange.png");
-    auto const number = [&](float cx, float width, std::string const& text, float top, float size) {
-        r.text({cx-width/2+1,top+1,width,20}, text, {0,0,0,.72f}, size, Align::Center);
-        r.text({cx-width/2,top,width,20}, text, White, size, Align::Center);
+    float const gap = layout.split ? layout.tape * .5f + 5 : std::max(20.f, 6.f + center.size() * 4.5f);
+    float const wing = std::min(82.f, layout.available * .5f - gap);
+    float const y0 = layout.offset;
+    r.artwork({mid - gap - wing, 6 + y0, wing, 20}, "score_teal.png");
+    r.artwork({mid + gap, 6 + y0, wing, 20}, "score_orange.png");
+    auto const score = [&](int value, float direction) {
+        float const w = std::min(48.f, wing);
+        auto const cx = mid + direction * (gap + w * .5f);
+        shadowLabel(r, {cx - w * .5f, 5 + y0, w, 20}, std::to_string(value), White, value >= 1000 ? 1.1f : 1.48f);
     };
-    number(mid-gap-24, 46, std::to_string(left), 5, 1.48f);
-    number(mid+gap+24, 46, std::to_string(right), 5, 1.48f);
-    number(mid, 2*gap, center, 6, 1.22f);
-    if (goal) number(mid, 76, time, 21, .97f);
-    float y = 43;
+    score(left, -1);
+    score(right, 1);
+    if (layout.split) {
+        shadowLabel(r, {mid - gap, 28, 2 * gap, 14}, goal ? center + "  ·  " + time : time, White, .94f);
+    } else {
+        shadowLabel(r, {mid - gap, 6 + y0, 2 * gap, 20}, center, White, 1.22f);
+        if (goal) shadowLabel(r, {mid - 38, 21 + y0, 76, 20}, time, White, .97f);
+    }
+    float y = 43 + layout.extra;
     if (state.phase == net::HudPhase::MatchEnd) {
         drawEnding(r, state, y);
         return;
@@ -216,34 +308,69 @@ void drawPersonal(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& 
         auto const size = 18.f + (i ? 0.f : 6.f*slide);
         float const x = cx + ((count-1)*.5f-i)*21.f + (i ? slide*(icons[0]->chain>5 ? 21.f : 10.5f) : 0.f);
         Rect const b{x-size*.5f,y-size*.5f-(i ? 0 : 5*slide),size,size};
-        auto const file = head ? "kill_headshot.png" : "combat_skull.png";
+        constexpr auto file = "kill_headshot.png";
         r.icon({b.x+1,b.y+1,size,size},file,{0,0,0,.65f*alpha},"×",true);
         r.icon(b,file,faded(head ? gold : White,alpha),"×",true);
     }
     if (opt.chain && icons[0]->chain > 5)
         r.text({cx+56,y-8,55,16},std::format("×{}",icons[0]->chain),faded(White,alpha),1.15f);
 }
-void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point now) {
-    float y = 49;
-    auto const w = std::min(218.f, r.width * .40f), x = r.width - w - 7;
+void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point now, HudPreferences const& p) {
+    auto const ffa = s.hud.mode == net::HudMode::FreeForAll;
+    auto const layout = topLayout(r.width, p, false);
+    float const w = std::min(218.f, r.width * .40f);
+    // Keep the feed out of the center stack even with large GUI scales.
+    float y = p.showPing && p.pingRight ? (r.width < 540 ? 76.f : r.width < 740 ? 50.f : 40.f) : 36.f;
+    // Allow for the 7px inset, 4px rebound and the weapon extending 4px above the text.
+    float const half = r.width * .5f - w - 11;
+    float const extent = layout.split ? layout.tape * .5f + (ffa ? 174.f : 87.f)
+                                      : std::max(ffa ? 230.f : 114.f, layout.tape * .5f);
+    if (half < extent + 4) {
+        float bottom = ffa ? 71.f : 48.f;
+        if (!ffa && (s.hud.mode == net::HudMode::Domination || s.hud.mode == net::HudMode::SearchDestroy)) bottom += 18;
+        if (s.hud.spectator || s.hud.phase != net::HudPhase::InGame) bottom += 17;
+        y = std::max(y, bottom + layout.extra);
+    }
+    auto const smooth = [](float v) {
+        v = std::clamp(v, 0.f, 1.f);
+        return v * v * (3 - 2 * v);
+    };
+    if (p.motion && s.feedShiftAt != ClientClock::time_point{}) {
+        float const elapsed = std::chrono::duration<float>(now - s.feedShiftAt).count();
+        y += 17 * (1 - smooth(elapsed / .195f));
+    }
     for (auto const& item : s.feed) {
-        auto t = std::chrono::duration<float>(now - item.received).count();
+        float const t = std::chrono::duration<float>(now - item.received).count();
         if (t >= 5) continue;
-        auto a = std::clamp(5.f - t, 0.f, 1.f);
-        r.fill({x, y, w, 15}, faded(Back, .86f * a));
-        auto const nameWidth = (w - 49) * .5f;
-        r.text({x + 3, y, nameWidth, 15}, (item.killerBot ? "[机器人] " : "") + item.killer,
-               faded(teamColor(item.killerTeam), a), .74f, Align::Right);
-        auto const iconX = x + nameWidth + 4;
-        r.icon({iconX, y - 1, 23, 17}, ClientTaczGateway::getInstance().classifyWeaponIcon(item.gunId),
-               faded(White, a), "x");
-        if (item.headshot)
-            r.icon({iconX + 21, y, 13, 15}, "kill_headshot.png", faded(Amber, a), "H");
-        else if (item.wallbang)
-            r.icon({iconX + 21, y, 13, 15}, "kill_wallbang.png", faded(Amber, a), "W");
-        r.text({iconX + 36, y, nameWidth, 15}, (item.victimBot ? "[机器人] " : "") + item.victim,
-               faded(teamColor(item.victimTeam), a), .74f);
-        y += 17;
+        float const u = std::clamp(t / .3f, 0.f, 1.f), v = std::clamp((t - 4.74f) / .26f, 0.f, 1.f);
+        float const a = p.motion ? std::min(1.f, u * 2.2f) * (1 - smooth(v)) : 1.f;
+        float const wave = std::sin(3.14159265f * u);
+        float const offset = p.motion == 2   ? 68 * (1 - u) * (1 - u) * (1 - u) - 4 * wave * wave + 72 * v * v
+                             : p.motion == 1 ? 14 * (1 - smooth(u) + smooth(v))
+                                             : 0.f;
+        float const right = r.width - 7 + offset;
+        auto const killer = (item.killerBot ? "[机器人] " : "") + item.killer;
+        auto const victim = (item.victimBot ? "[机器人] " : "") + item.victim;
+        bool const mark = item.headshot || item.wallbang;
+        float const space = w - (mark ? 42.f : 27.f);
+        float const killerWidth = r.textWidth(killer, .79f, 15) + 2;
+        float const victimWidth =
+            std::min(r.textWidth(victim, .79f, 15) + 2, space - std::min(space * .5f, killerWidth));
+        float const vx = right - victimWidth;
+        float const gun = vx - (mark ? 40.f : 25.f);
+        shadowLabel(r, {gun - 2 - space + victimWidth, y, space - victimWidth, 15}, killer,
+                    faded(teamColor(item.killerTeam), a), .79f, Align::Right);
+        auto const icon = [&](float x, float size, std::string_view file, Color color, std::string_view fallback) {
+            auto const top = y + (15 - size) * .5f;
+            r.icon({x + 1, top + 1, size, size}, file, {0, 0, 0, .7f * a}, fallback, true);
+            r.icon({x, top, size, size}, file, faded(color, a), fallback, true);
+        };
+        icon(gun, 23, ClientTaczGateway::getInstance().classifyWeaponIcon(item.gunId), White, "x");
+        if (mark)
+            icon(vx - 15, 13, item.headshot ? "kill_headshot.png" : "kill_wallbang.png", Amber,
+                 item.headshot ? "H" : "W");
+        shadowLabel(r, {vx, y, victimWidth, 15}, victim, faded(teamColor(item.victimTeam), a), .79f, Align::Right);
+        y += 17 * (p.motion ? 1 - smooth((t - 4.805f) / .195f) : 1.f);
     }
 }
 void drawScoreboard(UiRenderer& r, ScoreboardSnapshot const& scoreboard) {
@@ -333,10 +460,12 @@ void drawScoreboard(UiRenderer& r, ScoreboardSnapshot const& scoreboard) {
 
 void FpsHudRenderer::drawTop(ui::UiRenderer& r, HudSnapshot const& state, HudPreferences const& prefs,
                              ClientClock::time_point now) {
+    auto const layout = topLayout(r.width, prefs, state.phase == net::HudPhase::MatchEnd);
+    drawCompass(r, prefs, layout, state.mode == net::HudMode::FreeForAll);
     if (state.mode == net::HudMode::FreeForAll) drawFfaTop(r, state, prefs, now);
     else {
         if (mFfa.active) resetFfa();
-        drawTeamTop(r, state, now);
+        drawTeamTop(r, state, now, layout);
     }
 }
 void FpsHudRenderer::drawFfaTop(ui::UiRenderer& r, HudSnapshot const& state, HudPreferences const& prefs,
@@ -557,14 +686,16 @@ void FpsHudRenderer::drawFfaTop(ui::UiRenderer& r, HudSnapshot const& state, Hud
 
     float const mid = r.width * .5f;
     std::string const targetText = target > 0 ? std::to_string(target) : "—";
-    float const centerW = std::clamp(66.f + 6.f * std::max(0, static_cast<int>(targetText.size()) - 3), 68.f, 92.f);
-    float const pingW = r.width < 710.f ? std::clamp(r.width / 2.f - 116.f, 56.f, 120.f) : 221.f;
-    float const maxTotal = std::clamp(r.width - (prefs.showPing ? 2.f * (pingW + 18.f) : 24.f), 196.f, 420.f);
-    float const gap = 8.f;
-    float const sideW = std::max(24.f, std::min(168.f, (maxTotal - centerW - 2.f * gap) * .5f));
-    float const slide = mFfa.swapped ? 8.f * rankMag : 0.f;
-    Rect const leftPanel{mid - centerW * .5f - gap - sideW + slide, 5.f, sideW, 46.f};
-    Rect const rightPanel{mid + centerW * .5f + gap - slide, 5.f, sideW, 46.f};
+    auto const layout = topLayout(r.width, prefs, state.phase == net::HudPhase::MatchEnd);
+    float const centerW =
+        layout.split ? layout.tape + 4.f
+                     : std::clamp(66.f + 6.f * std::max(0, static_cast<int>(targetText.size()) - 3), 68.f, 92.f);
+    float const gap = layout.split ? 4.f : 8.f;
+    float const sideW = std::min(168.f, (layout.available - centerW - 2 * gap) * .5f);
+    float const slide = mFfa.swapped ? std::min(8.f, gap) * rankMag : 0.f;
+    float const top = 5 + layout.offset;
+    Rect const leftPanel{mid - centerW * .5f - gap - sideW + slide, top, sideW, 46.f};
+    Rect const rightPanel{mid + centerW * .5f + gap - slide, top, sideW, 46.f};
 
     auto const drawCard = [&](Rect box, Slot const& slot, bool leftSide, Color accent, float bounce,
                               float progress, float ghost, ClientClock::time_point progressAt) {
@@ -603,33 +734,41 @@ void FpsHudRenderer::drawFfaTop(ui::UiRenderer& r, HudSnapshot const& state, Hud
                     .055f * (near ? breathWave * breathAmp : 0.f);
         float const scoreW = std::max(0.f, box.w - 12.f);
         Rect const scoreRect{box.x + 6.f, box.y + 17.f - 2.2f * bounce, scoreW, 24.f};
-        r.text({scoreRect.x + 1.f, scoreRect.y + 1.f, scoreRect.w, scoreRect.h}, scoreText, {0.f, 0.f, 0.f, .78f},
+        r.money({scoreRect.x + 1.f, scoreRect.y + 1.f, scoreRect.w, scoreRect.h}, scoreText, {0.f, 0.f, 0.f, .78f},
                scoreSize, leftSide ? Align::Left : Align::Right);
-        r.text(scoreRect, scoreText, near ? White : (slot.known ? (leftSide ? gold : ice) : Muted), scoreSize,
+        r.money(scoreRect, scoreText, near ? White : (slot.known ? (leftSide ? gold : ice) : Muted), scoreSize,
                leftSide ? Align::Left : Align::Right);
         if (target > 0 && box.w > 14.f)
             drawFadeProgress(r, {box.x + 7.f, box.y + box.h - 4.f, box.w - 14.f, 3.f}, progress, ghost,
                              prefs.motion == 0 ? 1e9f : ageOf(progressAt), accent, leftSide, bounce, breath);
     };
 
-    float const centerX = mid - centerW * .5f;
-    r.fill({centerX, 5.f, centerW, 46.f}, {.028f, .038f, .046f, .88f});
-    r.fill({centerX, 5.f, 1.f, 46.f}, faded(White, .16f));
-    r.fill({centerX + centerW - 1.f, 5.f, 1.f, 46.f}, faded(White, .16f));
-    float const targetSize = targetText.size() >= 5 ? .98f : targetText.size() == 4 ? 1.08f : 1.28f;
-    r.text({centerX + 3.f, 8.f, centerW - 4.f, 21.f}, targetText, {0.f, 0.f, 0.f, .72f}, targetSize, Align::Center);
-    r.text({centerX + 2.f, 7.f, centerW - 4.f, 21.f}, targetText, target > 0 ? White : Muted, targetSize,
-           Align::Center);
     int secs = std::clamp(state.timeRemainingSec, 0, 86400);
     if (inGame && state.received != none)
         secs = std::max(0, secs - std::max(0, static_cast<int>(
             std::chrono::duration_cast<std::chrono::seconds>(now - state.received).count())));
-    r.text({centerX + 2.f, 26.f, centerW - 4.f, 13.f}, std::format("{:02}:{:02}", secs / 60, secs % 60),
-           {.76f, .82f, .86f}, .77f, Align::Center);
-    r.fill({mid - 23.f, 39.f, 46.f, 11.f}, {.015f, .02f, .025f, .90f});
-    r.text({mid - 23.f, 38.f, 46.f, 13.f}, std::format("{:+d}", diff), diff > 0 ? gold : diff < 0 ? ice : White,
-           .78f, Align::Center);
-
+    if (layout.split) {
+        auto const summary = std::format("{} · {:02}:{:02} · {:+d}", targetText, secs / 60, secs % 60, diff);
+        shadowLabel(r, {mid - centerW * .5f, 30, centerW, 18}, summary, White, centerW < 135 ? .76f : .92f);
+    } else {
+        float const centerX = mid - centerW * .5f;
+        r.fill({centerX, 5.f + layout.offset, centerW, 46.f}, {.028f, .038f, .046f, .88f});
+        r.fill({centerX, 5.f + layout.offset, 1.f, 46.f}, faded(White, .16f));
+        r.fill({centerX + centerW - 1.f, 5.f + layout.offset, 1.f, 46.f}, faded(White, .16f));
+        float const targetSize = targetText.size() >= 5 ? .98f : targetText.size() == 4 ? 1.08f : 1.28f;
+        r.text({centerX + 3.f, 8.f + layout.offset, centerW - 4.f, 21.f}, targetText, {0.f, 0.f, 0.f, .72f}, targetSize,
+               Align::Center);
+        r.text({centerX + 2.f, 7.f + layout.offset, centerW - 4.f, 21.f}, targetText, target > 0 ? White : Muted,
+               targetSize, Align::Center);
+        r.text({centerX + 2.f, 26.f + layout.offset, centerW - 4.f, 13.f},
+               std::format("{:02}:{:02}", secs / 60, secs % 60), {.76f, .82f, .86f}, .77f, Align::Center);
+        r.fill({mid - 23.f, 39.f + layout.offset, 46.f, 11.f}, {.015f, .02f, .025f, .90f});
+        r.text({mid - 23.f, 38.f + layout.offset, 46.f, 13.f}, std::format("{:+d}", diff),
+               diff > 0   ? gold
+               : diff < 0 ? ice
+                          : White,
+               .78f, Align::Center);
+    }
     drawCard(leftPanel, left, true, gold, bounceAt(mFfa.left.scoreAt), mFfa.left.progress, mFfa.left.ghost,
              mFfa.left.progressAt);
     drawCard(rightPanel, right, false, cyan, bounceAt(mFfa.right.scoreAt), mFfa.right.progress, mFfa.right.ghost,
@@ -670,12 +809,12 @@ void FpsHudRenderer::drawFfaTop(ui::UiRenderer& r, HudSnapshot const& state, Hud
         label = total > 0 ? std::format("个人死斗 · {} 人", total) : "个人死斗";
     }
     float const badgeW = std::min(230.f, std::max(0.f, r.width - 16.f));
-    if (badgeW > 0.f) r.drawBadge({mid - badgeW * .5f, 54.f, badgeW, 14.f}, label, tint);
+    if (badgeW > 0.f) r.drawBadge({mid - badgeW * .5f, 54.f+layout.extra, badgeW, 14.f}, label, tint);
     if (spectator) {
-        r.drawBadge({mid - 54.f, 71.f, 108.f, 14.f}, "观战模式", Amber);
-        r.icon({mid - 52.f, 71.f, 14.f, 14.f}, "hud_spectate.png", Amber, "O");
+        r.drawBadge({mid - 54.f, 71.f+layout.extra, 108.f, 14.f}, "观战模式", Amber);
+        r.icon({mid - 52.f, 71.f+layout.extra, 14.f, 14.f}, "hud_spectate.png", Amber, "O");
     } else if (state.phase == net::HudPhase::Countdown || state.phase == net::HudPhase::RoundEnd) {
-        r.drawBadge({mid - 54.f, 71.f, 108.f, 14.f},
+        r.drawBadge({mid - 54.f, 71.f+layout.extra, 108.f, 14.f},
                     state.phase == net::HudPhase::Countdown ? "部署中" : "回合结束", Amber);
     }
 }
@@ -721,22 +860,7 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
         return;
     }
     if (modal && !p.overlayWithModal) return;
-    if (p.showPing) {
-        constexpr float margin = 6.f, cardH = 16.f;
-        bool const compact = s.hud.phase >= net::HudPhase::Countdown && r.width < 710;
-        float const cardW = compact ? std::clamp(r.width/2-116.f,56.f,120.f) : 221.f;
-        auto const x = p.pingRight ? r.width - cardW - margin : margin;
-        auto const tint = pingColor(s.pingMs);
-        r.fill({x, margin, cardW, cardH}, {.033f, .047f, .055f, .89f});
-        r.icon({x + 3, margin + 1, 14, 14}, pingIcon(s.pingMs), tint, "|");
-        if (compact) {
-            r.text({x+19,margin,cardW-21,cardH},s.pingMs>=0 ? std::format("{} ms",s.pingMs) : "—",tint);
-        } else {
-            r.text({x+19,margin,88,cardH},s.pingMs>=0 ? std::format("延迟 {} 毫秒",s.pingMs) : "网络延迟 —",tint);
-            r.text({x+111,margin,107,cardH},
-                   std::format("抖动 {} 毫秒 · {} 帧",s.jitterMs,static_cast<int>(std::round(mFps))),Muted);
-        }
-    }
+    if (p.showPing) drawMetrics(r,s,p,mFps);
     if (s.hud.phase < net::HudPhase::Countdown) {
         resetFfa();
         return;
@@ -746,7 +870,7 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
     bool const personalEnding = s.hud.phase == net::HudPhase::MatchEnd && s.settlement.payload;
     if (!personalEnding) drawTop(r, s.hud, p, now);
     bool const showCombatFeedback = s.hud.phase != net::HudPhase::MatchEnd;
-    if (showCombatFeedback) drawFeed(r, s, now);
+    if (showCombatFeedback) drawFeed(r, s, now, p);
     if (showCombatFeedback && !s.hud.spectator && !scoreboardHeld && !modal) drawPersonal(r,s,p,now);
     if (showCombatFeedback && s.hit.received != ClientClock::time_point{}) {
         auto const fade = 1.f - std::chrono::duration<float, std::milli>(now - s.hit.received).count() / 150.f;

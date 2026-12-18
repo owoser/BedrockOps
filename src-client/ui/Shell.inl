@@ -143,7 +143,9 @@ void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
     style.volume = std::clamp(integer<int>(value,"uiVolume",65),0,100);
     style.motion = std::clamp(integer<int>(value,"uiMotion",2),0,2);
     prefs.showPing = boolean(value, "showPing", true);
-    prefs.pingRight = boolean(value, "pingRight");
+    prefs.pingRight = boolean(value, "pingRight", true);
+    prefs.compass = boolean(value, "compass", true);
+    prefs.compassLayout = std::clamp(integer<int>(value, "compassLayout", 2), 0, 2);
     prefs.overlayWithModal = boolean(value, "overlayWithModal");
     hudScale = std::clamp(real(value, "hudScale", 1.f), .65f, 1.30f);
     hudPreview = boolean(value, "hudPreview", true);
@@ -164,6 +166,7 @@ void ClientUiHost::Impl::storePreferences() {
             std::ofstream out(temp, std::ios::binary | std::ios::trunc);
             if (!out) return false;
             out << Json{{"schemaVersion", 1}, {"showPing", prefs.showPing}, {"pingRight", prefs.pingRight},
+                        {"compass", prefs.compass}, {"compassLayout", prefs.compassLayout},
                         {"overlayWithModal", prefs.overlayWithModal}, {"hudScale", hudScale},
                         {"keyHub",shortcuts.key[Shortcuts::Hub]},{"keyWorkshop",shortcuts.key[Shortcuts::Workshop]},
                         {"keyScores",shortcuts.key[Shortcuts::Scores]},{"keySettings",shortcuts.key[Shortcuts::Settings]},
@@ -740,8 +743,8 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         button(r,{second,y+278,col,21},"完成",[this]{dismissPreferences();});
         return;
     }
-    toggle(0, 30, "网络延迟", prefs.showPing, [this] { prefs.showPing = !prefs.showPing; });
-    button(r, {x + 15 + col, y + 30, col, 21}, prefs.pingRight ? "延迟位置：右上" : "延迟位置：左上",
+    toggle(0, 30, "网络与性能", prefs.showPing, [this] { prefs.showPing = !prefs.showPing; });
+    button(r, {x + 15 + col, y + 30, col, 21}, prefs.pingRight ? "状态栏位置：右上" : "状态栏位置：左上",
            [this] { prefs.pingRight = !prefs.pingRight; storePreferences(); });
     toggle(0, 56, "结算自动展开", reportsAutoOpen, [this] { reportsAutoOpen = !reportsAutoOpen; });
     toggle(col + 5, 56, "界面显示战况", prefs.overlayWithModal, [this] { prefs.overlayWithModal = !prefs.overlayWithModal; });
@@ -752,25 +755,38 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
     button(r, {right, y + 82, 21, 21}, "−", [tune] { tune(-.05f); }, hudScale > .651f);
     r.text({right + 24, y + 82, col - 48, 21}, std::format("缩放 {}%", std::lround(hudScale * 100.f)), White, .92f, Align::Center);
     button(r, {right + col - 21, y + 82, 21, 21}, "+", [tune] { tune(.05f); }, hudScale < 1.299f);
-    Rect preview{x + 10, y + 111, w - 20, 64};
+    toggle(0, 108, "战术罗盘", prefs.compass, [this] { prefs.compass = !prefs.compass; });
+    constexpr std::array layouts{"A  罗盘置顶", "B  比分优先", "C  两翼比分"};
+    auto const stepLayout = [this](int step) {
+        prefs.compassLayout = (prefs.compassLayout + step + 3) % 3;
+        storePreferences();
+    };
+    button(r, {right, y+108, 21, 21}, "‹", [stepLayout]{ stepLayout(-1); }, prefs.compass);
+    r.text({right+22, y+108, col-44, 21}, layouts[prefs.compassLayout], prefs.compass ? Cyan : Muted, .94f, Align::Center);
+    button(r, {right+col-21, y+108, 21, 21}, "›", [stepLayout]{ stepLayout(1); }, prefs.compass);
+    Rect preview{x+10, y+134, w-20, 44};
     r.drawCard(preview);
-    r.text({preview.x + 5, preview.y + preview.h - 15, preview.w - 10, 14},
-           hudPreview ? "布局预览 · 不代表当前比赛或网络数据" : "布局预览已关闭", Muted, .88f, Align::Center);
     if (hudPreview) {
         auto const mid = preview.x+preview.w*.5f;
-        auto const wSide = 56* hudScale, pad = 14*hudScale;
-        auto const top = preview.y+6, hSide = 14*hudScale;
-        r.artwork({mid-pad-wSide,top,wSide,hSide},"score_teal.png");
-        r.artwork({mid+pad,top,wSide,hSide},"score_orange.png");
-        r.text({mid-pad-wSide*.6f,top,wSide*.6f,hSide},"12",White,hudScale,Align::Center);
-        r.text({mid+pad,top,wSide*.6f,hSide},"9",White,hudScale,Align::Center);
-        r.text({mid-pad,top,2*pad,hSide},"50",White,hudScale,Align::Center);
-        r.text({mid-30,top+hSide,60,13},"06:42",Muted,hudScale*.8f,Align::Center);
+        bool const split = prefs.compass && prefs.compassLayout == 2;
+        bool const above = prefs.compass && prefs.compassLayout == 0;
+        float const z = std::min({hudScale, 1.f, (preview.w-86.f)/200.f});
+        float const wide = 52*z, pad = (split ? 48.f : 14.f)*z;
+        float const top = preview.y+(above ? 15.f : 2.f);
+        r.artwork({mid-pad-wide,top,wide,14},"score_teal.png");
+        r.artwork({mid+pad,top,wide,14},"score_orange.png");
+        r.text({mid-pad-wide,top,wide,14},"12",White,z,Align::Center);
+        r.text({mid+pad,top,wide,14},"9",White,z,Align::Center);
+        if (!split) r.text({mid-pad,top,2*pad,14},"50",White,z,Align::Center);
+        r.text({mid-44,top+13,88,13},split ? "50  ·  06:42" : "06:42",Muted,.8f*z,Align::Center);
+        if (prefs.compass)
+            r.text({mid-55,preview.y+(split || above ? 2.f : 28.f),110,13},"北  |  025°  |  东北",Amber,.8f*z,Align::Center);
         if (prefs.showPing) {
-            auto const px = prefs.pingRight ? preview.x + preview.w - 47.f : preview.x + 5.f;
-            r.drawBadge({px, preview.y + 7, 42, 15}, "延迟", Green);
+            auto const px = prefs.pingRight ? preview.x+preview.w-39 : preview.x+3;
+            r.text({px,preview.y+4,36,13},"32 ms",Green,.8f,Align::Center);
         }
-    }
+        r.text({preview.x+4,preview.y+26,47,14},"示意",Muted,.8f);
+    } else r.text(preview,"布局预览已关闭",Muted,.88f,Align::Center);
     r.fill({x + 10, y + 182, w - 20, 1}, Line);
     r.text({x + 10, y + 186, w - 20, 16}, "地图封面与隐私", White, 1.01f);
     button(r, {x + 10, y + 206, col, 21}, remoteCoversAllowed ? "加载外链：开启" : "加载外链：关闭", [this] {

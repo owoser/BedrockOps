@@ -87,6 +87,10 @@ void RttPongPacket::write(::BinaryStream& stream) const {
     stream.writeVarInt64(clientSendMonoMs, nullptr, nullptr);
     stream.writeVarInt64(serverRecvMonoMs, nullptr, nullptr);
     stream.writeUnsignedVarInt(peerRttMs, nullptr, nullptr);
+    if (tps100 >= 0 || mspt100 >= 0) {
+        stream.writeVarInt(tps100, nullptr, nullptr);
+        stream.writeVarInt(mspt100, nullptr, nullptr);
+    }
 }
 
 ::Bedrock::Result<void> RttPongPacket::read(::ReadOnlyBinaryStream& stream) {
@@ -94,6 +98,11 @@ void RttPongPacket::write(::BinaryStream& stream) const {
     if (auto r = readVarInt64Field(stream, clientSendMonoMs); !r) return r;
     if (auto r = readVarInt64Field(stream, serverRecvMonoMs); !r) return r;
     if (auto r = readUnsignedVarIntField(stream, peerRttMs); !r) return r;
+    tps100 = mspt100 = -1;
+    if (stream.mReadPointer != stream.mView.size()) {
+        if (auto r = readVarIntField(stream, tps100); !r) return r;
+        if (auto r = readVarIntField(stream, mspt100); !r) return r;
+    }
     return {};
 }
 
