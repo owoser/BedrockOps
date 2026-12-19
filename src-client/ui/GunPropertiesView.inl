@@ -16,6 +16,14 @@ void drawGunBar(UiRenderer& r, Rect track, GunStatRow const& row) {
         r.fill({track.x + track.w * std::min(base, current), track.y,
                 track.w * std::abs(current - base), track.h}, gunStatTint(row.trend));
 }
+
+int gunReserveMultiplier(ClientSnapshot const& s, bool secondary) {
+    auto const fallback = secondary ? 3 : 6;
+    auto const value = integer(s.gunsmith, secondary ? "secondaryReserveMagazines" : "primaryReserveMagazines",
+                               fallback);
+    return value >= 1 && value <= 32 ? value : fallback;
+}
+
 } // namespace
 
 void ClientUiHost::Impl::gunsmithProperties(UiRenderer& r, Rect a, std::string_view gunId,
@@ -26,15 +34,18 @@ void ClientUiHost::Impl::gunsmithProperties(UiRenderer& r, Rect a, std::string_v
 
 void ClientUiHost::Impl::drawGunStats(UiRenderer& r, Rect a, std::string_view gunId, Attachments const& equipped,
                                      bool expanded) {
-    if (gunPreviewId != gunId || gunPreviewParts != equipped) {
+    auto const snapshot = session.snapshot();
+    auto const multiplier = gunReserveMultiplier(*snapshot, secondary);
+    if (gunPreviewId != gunId || gunPreviewParts != equipped || gunPreviewReserveMultiplier != multiplier) {
         clearPreview();
         gunPreviewId = gunId;
         gunPreviewParts = equipped;
+        gunPreviewReserveMultiplier = multiplier;
     }
     if (!gunId.empty() && ClientClock::now() >= gunPreviewRefresh) {
         // The public SDK has no configuration generation. Retry only while a
         // stats view is visible; a failure replaces the old projection.
-        gunPreview = ClientTaczGateway::getInstance().previewGunConfig(gunId, equipped);
+        gunPreview = ClientTaczGateway::getInstance().previewGunConfig(gunId, equipped, multiplier);
         gunPropertyRowsDirty = true;
         gunPreviewRefresh = ClientClock::now() + (gunPreview.status == GunPreviewStatus::Unavailable ? 1s : 5s);
     }

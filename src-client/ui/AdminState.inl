@@ -38,6 +38,14 @@
     void drawBotSettings(UiRenderer&, Rect, ClientSnapshot const&, bool allowed);
     void saveBotSettings();
     void requestBotNavigation(std::string_view action, std::string const& templateId);
+
+    bool editingReserve = false;
+    int reserveDraftPrimary = 6, reserveDraftSecondary = 3;
+    std::string reserveRequest;
+    std::uint64_t reserveRevision = 0, reserveEpoch = 0;
+    void openReserve();
+    void drawReserve(UiRenderer&, Rect, ClientSnapshot const&, bool allowed);
+    void saveReserve();
     void resetAdminPage();
     bool scrollAdminDetails(Point, int);
     void adminCatalog(UiRenderer&, Rect, ClientSnapshot const&, bool);

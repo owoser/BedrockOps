@@ -47,7 +47,7 @@ class ClientTaczGateway {
     [[nodiscard]] bool available() const;
     [[nodiscard]] GunStatsPreview
     previewGunConfig(std::string_view gunId,
-                     std::vector<std::pair<std::string, std::string>> const& attachments) const;
+                     std::vector<std::pair<std::string, std::string>> const& attachments, int reserveMultiplier) const;
     [[nodiscard]] std::string classifyWeaponType(std::string_view gunId) const;
     [[nodiscard]] std::string_view classifyWeaponIcon(std::string_view gunId) const;
     [[nodiscard]] std::string resolveDisplayName(std::string_view entityId, std::string_view fallbackName) const;

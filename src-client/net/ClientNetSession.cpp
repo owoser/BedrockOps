@@ -535,6 +535,7 @@ struct ClientNetSession::Impl {
                 e.assist = parsed.value("assist", false);
                 e.headshot = parsed.value("head", false);
                 e.score = parsed.value("score", 0);
+                e.ammo = parsed.value("ammo", 0);
                 e.stopped = parsed.value("stopped", 0);
                 e.first = parsed.value("first", false);
                 e.revenge = parsed.value("revenge", false);

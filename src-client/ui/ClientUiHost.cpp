@@ -436,6 +436,7 @@ struct ClientUiHost::Impl {
     std::uint64_t gunPreviewEpoch = 0;
     std::string gunPreviewId;
     Attachments gunPreviewParts;
+    int gunPreviewReserveMultiplier = 0;
 
     Impl(ClientNetSession& n, FpsHudRenderer& h) : session(n), hud(h) {}
 
@@ -675,6 +676,7 @@ struct ClientUiHost::Impl {
         gunPreviewRefresh = {};
         gunPreviewId.clear();
         gunPreviewParts.clear();
+        gunPreviewReserveMultiplier = 0;
         gunsmithStatsOffset = gunsmithStatsLimit = 0;
         gunsmithStatsBounds = {};
         expandedStatsOffset = expandedStatsLimit = 0;

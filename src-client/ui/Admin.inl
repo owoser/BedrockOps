@@ -99,6 +99,11 @@ void ClientUiHost::Impl::resetAdminPage() {
     editingAppearance = false;
     appearanceRequest.clear();
     resetBotSettings();
+    editingReserve = false;
+    reserveDraftPrimary = 6;
+    reserveDraftSecondary = 3;
+    reserveRequest.clear();
+    reserveRevision = reserveEpoch = 0;
     adminSearch.clear();
     adminStockFilter = AdminStockFilter::All;
     adminStockPane = AdminStockPane::Catalog;
@@ -676,6 +681,7 @@ void ClientUiHost::Impl::adminCatalog(UiRenderer& r, Rect a, ClientSnapshot cons
 
 #include "AdminAppearance.inl"
 #include "AdminBot.inl"
+#include "AdminReserve.inl"
 
 void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const& s) {
     adminDetailBounds = {};
@@ -710,6 +716,14 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                     blur();
                 }
             }
+            if (reserveRequest == adminRequestId) {
+                reserveRequest.clear();
+                if (ok && editingReserve) {
+                    editingReserve = false;
+                    listOffset = 0;
+                    blur();
+                }
+            }
             adminRequestId.clear();
             auto const message = str(receipt, "message");
             notify(std::string(ok ? "成功 · " : "失败 · ") + (message.empty() ? "管理员操作" : message),
@@ -724,6 +738,10 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                 botSettingsRevision = 0; // A timeout is not proof that the server did not apply the edit.
             }
             if (botNavigationRequestId == adminRequestId) botNavigationRequestId.clear();
+            if (reserveRequest == adminRequestId) {
+                reserveRequest.clear();
+                reserveRevision = 0;
+            }
             adminRequestId.clear();
             notify("未收到确认 · 请刷新核对结果，不要重复提交");
             adminCommand({{"op", "request_snapshot"}});
@@ -743,6 +761,11 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                                !str(s.waiting, "roomId").empty() || boolean(field(s.admin, "setup"), "active"))) {
         editingBotSettings = false;
         botSettingsRuntimePane = false;
+        blur();
+    }
+    if (editingReserve && (!s.accepted || !boolean(s.admin, "isOp") || s.connectionEpoch != reserveEpoch ||
+                           !str(s.waiting, "roomId").empty() || boolean(field(s.admin, "setup"), "active"))) {
+        editingReserve = false;
         blur();
     }
     if (!boolean(s.admin, "isOp")) {
@@ -768,9 +791,10 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                       roomRulesTemplate.clear();
                       blur();
                       adminTabOffsets[static_cast<std::size_t>(adminTab)] =
-                          (editingAppearance || editingBotSettings) ? 0 : listOffset;
+                          (editingAppearance || editingBotSettings || editingReserve) ? 0 : listOffset;
                       editingAppearance = false;
                       editingBotSettings = false;
+                      editingReserve = false;
                       botSettingsRuntimePane = false;
                       adminTab = target;
                       listOffset = adminTabOffsets[static_cast<std::size_t>(adminTab)];
@@ -783,7 +807,9 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
     if (a.h >= 128.f) {
         r.fill({a.x, a.y + 4.f, 2.f, 13.f}, Cyan);
         r.text({a.x + 6.f, a.y, a.w - 104.f, 21.f},
-               editingBotSettings ? "AI 与性能" : editingAppearance ? "名牌与队服" : adminTabLabels[section], White, 1.10f);
+               editingReserve ? "备弹倍率" : editingBotSettings ? "AI 与性能" : editingAppearance ? "名牌与队服"
+                                                                                          : adminTabLabels[section],
+               White, 1.10f);
         r.text({a.x + a.w - 100.f, a.y, 100.f, 21.f}, adminRequestId.empty() ? "管理员终端" : "等待服务器确认…",
                Amber, .86f, Align::Right);
         a.y += 24.f;
@@ -1062,8 +1088,12 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             drawBotSettings(r, a, s, allowed);
             return;
         }
-        auto const entryW = (a.w - 3.f) * .5f;
-        bool const narrowEntry = a.w < 330.f;
+        if (editingReserve) {
+            drawReserve(r, a, s, allowed);
+            return;
+        }
+        auto const entryW = (a.w - 6.f) / 3.f;
+        bool const narrowEntry = a.w < 520.f;
         bool const setupActive = boolean(field(s.admin, "setup"), "active");
         button(r, {a.x, a.y, entryW, 18.f}, narrowEntry ? "名牌与队服" : "名牌与队服 · 实时配置",
                [this] { openAppearance(); },
@@ -1072,6 +1102,9 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                [this] { openBotSettings(); },
                allowed && !setupActive && integer<std::uint64_t>(s.admin, "botSettingsRevision") != 0 &&
                    botNavigationRequestId.empty());
+        button(r, {a.x + (entryW + 3.f) * 2.f, a.y, entryW, 18.f},
+               narrowEntry ? "备弹倍率" : "备弹倍率 · 1–32", [this] { openReserve(); },
+               allowed && !setupActive && integer<std::uint64_t>(adminReserveConfig(s), "reserveRevision") != 0);
         a.y += 21.f;
         a.h -= 21.f;
         bool const narrow = a.w < 318.f;
@@ -1119,9 +1152,10 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             auto const toggles =
                 std::format("友伤 {} · 补位 {} · 平衡 {}", onOff(boolean(c, "friendlyFire")),
                             onOff(boolean(c, "allowJoinInProgress")), onOff(boolean(c, "enforceTeamBalance")));
+            auto const [primaryMags, secondaryMags] = adminReserveValues(adminReserveConfig(s));
             auto const protection =
-                std::format("禁炸 {} · 禁碎 {} · 备弹 {}", onOff(boolean(c, "blockExplosiveTerrainDamage")),
-                            onOff(boolean(c, "blockBulletGlassBreak")), onOff(boolean(c, "provideSpareAmmoInBoxes")));
+                std::format("禁炸 {} · 禁碎 {} · 备弹 {}/{}", onOff(boolean(c, "blockExplosiveTerrainDamage")),
+                            onOff(boolean(c, "blockBulletGlassBreak")), primaryMags, secondaryMags);
             if (compact && i == 1) {
                 textLine(1.f, b.w - 10.f, toggles);
                 textLine(14.f, b.w - 10.f, protection);

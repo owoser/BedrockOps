@@ -256,7 +256,7 @@ bool ClientTaczGateway::available() const {
 }
 
 GunStatsPreview ClientTaczGateway::previewGunConfig(std::string_view gunId,
-                                                                    Attachments const& attachments) const {
+                                                  Attachments const& attachments, int reserveMultiplier) const {
     if (!available() || !splitId(gunId) || attachments.size() > slots.size()) return {};
     try {
         auto const id = api::ResourceLocation::parse(gunId);
@@ -313,7 +313,7 @@ GunStatsPreview ClientTaczGateway::previewGunConfig(std::string_view gunId,
         }
         auto const* baseCache = baseline ? &*baseline : nullptr;
         auto const covered = addDiagrams(out, *evaluated, baseCache, registered, index->getGunData(), draft, factory);
-        addCacheRows(out, *evaluated, baseCache, registered, index->getGunData(), draft, factory, covered);
+        addCacheRows(out, *evaluated, baseCache, registered, index->getGunData(), draft, factory, covered, reserveMultiplier);
         if (out.rows.empty()) return {};
         return out;
     } catch (std::exception const&) {

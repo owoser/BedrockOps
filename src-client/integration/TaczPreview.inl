@@ -164,7 +164,7 @@ bool hasProperty(Cache const& value, Modifiers const& registered, std::string_vi
 
 void addCacheRows(GunStatsPreview& out, Cache const& c, Cache const* b, Modifiers const& registered,
                   GunData const& data, ItemStack const& current, ItemStack const& factory,
-                  std::set<std::string_view> const& covered) {
+                  std::set<std::string_view> const& covered, int reserveMultiplier) {
     auto const lacksChart = [&](std::string_view key) { return !covered.contains(key); };
     auto const has = [&](std::string_view key) { return hasProperty(c, registered, key); };
     auto const baseHas = [&](std::string_view key) { return b && hasProperty(*b, registered, key); };
@@ -223,9 +223,15 @@ void addCacheRows(GunStatsPreview& out, Cache const& c, Cache const* b, Modifier
     auto const factoryCapacity = b ? api::item::IGun::getMaxAmmoCount(factory) : 0;
     if (data.reloadData.type == api::resource::FeedType::INVENTORY)
         addChoice(out, Group::Handling, "供弹方式", "背包直读");
-    else if (capacity > 0)
+    else if (capacity > 0) {
         addNumber(out, Group::Handling, "弹匣容量", capacity, " 发", 0, true,
                   factoryCapacity > 0 ? std::optional<double>{factoryCapacity} : std::nullopt);
+        auto reserve = [reserveMultiplier](int rounds) {
+            return std::min<double>(static_cast<double>(rounds) * reserveMultiplier, std::numeric_limits<int>::max());
+        };
+        addNumber(out, Group::Handling, "初始备弹", reserve(capacity), " 发", 0, true,
+                  factoryCapacity > 0 ? std::optional<double>{reserve(factoryCapacity)} : std::nullopt);
+    }
     if (lacksChart("ads")) field(Properties::ADS_TIME, Group::Handling, "开镜时间", " 秒", 2, false, nonnegative);
     addNumber(out, Group::Handling, "跑射延迟", nonnegative(data.sprintTime), " 秒", 2, false);
     if (lacksChart("weight")) field(Properties::WEIGHT, Group::Handling, "重量", " 千克", 2, false, identity);

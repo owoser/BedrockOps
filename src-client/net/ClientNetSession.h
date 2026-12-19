@@ -43,7 +43,7 @@ struct ScoreboardSnapshot {
 struct CombatEvent {
     std::uint64_t serial{}, target{}, life{};
     float damage{}, distance{};
-    int score{}, stopped{}, chain{};
+    int score{}, stopped{}, chain{}, ammo{};
     bool kill{}, assist{}, headshot{}, first{}, revenge{};
     ClientClock::time_point received{};
     bool longshot() const { return kill && distance >= 40.f; }

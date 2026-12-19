@@ -251,14 +251,14 @@ void drawPersonal(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& 
     constexpr Color gold{1.f,.81f,.31f}, teal{.42f,1.f,.90f};
     float const cx = r.width/2, cy = r.height/2;
     int row = 0;
-    for (auto it = s.combat.rbegin(); it != s.combat.rend() && row < 3; ++it) {
+    for (auto it = s.combat.rbegin(); it != s.combat.rend() && row < 4; ++it) {
         auto const& e = *it;
         float const t = age(e);
         if (t >= 2.f) break;
         float const a = p.motion ? std::min(1.f,(2.f-t)*3.f) : 1.f;
         float const shift = p.motion == 2 ? 6.f*std::pow(std::max(0.f,1.f-t*7),2.f) : 0.f;
         auto line = [&](std::string const& text, Color tint, float scale) {
-            if (row >= 3) return;
+            if (row >= 4) return;
             Rect box{cx+19+shift, cy+9+row++*13.f,cx-23-shift,13};
             r.text({box.x+1,box.y+1,box.w,box.h},text,{0,0,0,.83f*a},scale);
             r.text(box,text,faded(tint,a),scale);
@@ -280,6 +280,7 @@ void drawPersonal(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& 
             line("伤害  " + amount, White, .94f);
         }
         if (opt.text && e.kill) {
+            if (e.ammo > 0) line(std::format("备弹 +{}", e.ammo), teal, .94f);
             std::string detail;
             auto add = [&](std::string const& label) { if (!detail.empty()) detail += " · "; detail += label; };
             if (e.longshot()) add(std::format("远距离击杀 {:.0f}m",e.distance));
