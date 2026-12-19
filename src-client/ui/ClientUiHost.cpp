@@ -298,7 +298,7 @@ struct ClientUiHost::Impl {
     ClientNetSession& session;
     FpsHudRenderer& hud;
     IconPaths icons;
-    enum class SettingsPage { General, Keys, Effects, Combat };
+    enum class SettingsPage { General, Keys, Effects, Combat, Metrics };
     SettingsPage settingsPage = SettingsPage::General;
     Shortcuts shortcuts;
     Shortcuts::Action listening = Shortcuts::Count;

@@ -19,7 +19,9 @@ struct HudPreferences {
     CombatPreferences combat;
     int motion = 2;
     bool overlayWithModal = false;
-    bool showPing = true;
+    bool showPing = true; // Legacy master switch.
+    bool latency = true, jitter = true, fps = true, tps = true, mspt = true;
+    bool metricsVisible() const { return showPing && (latency || jitter || fps || tps || mspt); }
     bool pingRight = true;
     bool compass = true;
     int compassLayout = 2; // A above, B below, C between scores
@@ -56,6 +58,8 @@ class FpsHudRenderer {
     };
     ClientClock::time_point mLastFrame{};
     float mFps = 0;
+    float mFeedFrom = 0, mFeedTarget = -1;
+    ClientClock::time_point mFeedMoved{};
     FfaHudState mFfa;
     void drawTop(ui::UiRenderer&, HudSnapshot const&, HudPreferences const&, ClientClock::time_point);
     void drawFfaTop(ui::UiRenderer&, HudSnapshot const&, HudPreferences const&, ClientClock::time_point);

@@ -5,6 +5,7 @@
 #include "ui/UiRenderer.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -70,7 +71,7 @@ struct TopLayout {
     bool split;
 };
 TopLayout topLayout(float width, HudPreferences const& p, bool ending) {
-    float const available = width - (p.showPing ? 2 * (metricsWidth(width) + 12) : 16);
+    float const available = width - (p.metricsVisible() ? 2 * (metricsWidth(width) + 12) : 16);
     if (!p.compass || ending) return {available, 0, 0, 0, false};
     bool const split = p.compassLayout == 2;
     float const tape =
@@ -117,31 +118,54 @@ void drawCompass(UiRenderer& r, HudPreferences const& p, TopLayout const& layout
         shadowLabel(r, {mid - 18, y + 9, 36, 15}, degrees, gold, .98f);
 }
 
-void drawMetrics(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& p, float fps) {
-    auto const w = metricsWidth(r.width), x = p.pingRight ? r.width - w - 6 : 6.f;
+float drawMetrics(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& p, float fps) {
+    if (!p.metricsVisible()) return 0;
     Color const ping = s.pingMs < 0 ? Muted : s.pingMs <= 60 ? Green : s.pingMs <= 120 ? Amber : Red;
     Color const tps = s.tps100 < 0 ? Muted : s.tps100 >= 1900 ? Green : s.tps100 >= 1600 ? Amber : Red;
     Color const mspt = s.mspt100 < 0 ? Muted : s.mspt100 < 3500 ? Green : s.mspt100 <= 5000 ? Amber : Red;
     auto const number = [](int n) { return n < 0 ? std::string("—") : std::to_string(n); };
-    auto const decimal = [](int n) { return n < 0 ? std::string("—") : std::format("{:.1f}", n / 100.); };
-    auto const field = [&](float dx, int row, float width, std::string_view name, std::string const& value,
-                           Color tint) {
-        float const y = 5.f + 13 * row;
-        float const label = name == "MSPT" ? 25.f : 19.f;
-        shadowLabel(r, {x + dx, y, label, 13}, name, {.84f, .89f, .91f}, .75f, Align::Left);
-        shadowLabel(r, {x + dx + label, y, width - label, 13}, value, tint, .79f, Align::Right);
+    auto const decimal = [](int n) { return n < 0 ? std::string("—") : std::format("{}.{:02}", n / 100, n % 100); };
+    struct Field {
+        std::string_view label;
+        std::string value;
+        Color tint;
+        float labelW, valueW;
     };
-    r.icon({x, 5, 12, 13}, pingIcon(s.pingMs), ping, "|", true);
-    shadowLabel(r, {x + 13, 5, 44, 13}, number(s.pingMs) + " ms", ping, .8f, Align::Right);
-    bool const small = w < 100, wide = w > 140;
-    field(small ? 0 : 62, small ? 1 : 0, small ? w : 53, "JIT", number(s.pingMs < 0 ? -1 : s.jitterMs), White);
-    field(wide ? 122 : 0, wide ? 0 : 2,
-          wide    ? 54
-          : small ? w
-                  : 52,
-          "FPS", number(fps > 0 ? static_cast<int>(std::round(fps)) : -1), White);
-    field(0, small ? 3 : 1, wide ? 72 : small ? w : 52, "TPS", decimal(s.tps100), tps);
-    field(wide ? 86 : small ? 0 : 56, small ? 4 : 1, wide ? 90 : small ? w : 66, "MSPT", decimal(s.mspt100), mspt);
+    constexpr float gap = 10, inset = 4, height = 13;
+    std::array<Field, 3> row;
+    size_t count = 0;
+    float y = 5, width = 0;
+    auto flush = [&] {
+        float x = p.pingRight ? r.width - 6 - width : 6.f;
+        for (size_t i = 0; i < count; ++i) {
+            auto const& f = row[i];
+            Rect const box{x, y, f.labelW, height};
+            if (f.label.empty()) r.icon(box, pingIcon(s.pingMs), ping, "|", true);
+            else shadowLabel(r, box, f.label, {.84f, .89f, .91f}, .75f, Align::Left);
+            x += f.labelW + inset;
+            shadowLabel(r, {x, y, f.valueW, height}, f.value, f.tint, .79f, Align::Left);
+            x += f.valueW + gap;
+        }
+        y += height + 3;
+        count = 0;
+        width = 0;
+    };
+    auto field = [&](std::string_view label, std::string value, Color tint) {
+        // Allow one logical pixel for snapping each text box to the GUI grid.
+        float const lw = label.empty() ? 12.f : r.textWidth(label, .75f, height) + 1;
+        float const vw = r.textWidth(value, .79f, height) + 1;
+        float const size = lw + inset + vw;
+        if (count && (count == row.size() || width + gap + size > metricsWidth(r.width))) flush();
+        width += (count ? gap : 0) + size;
+        row[count++] = {label, std::move(value), tint, lw, vw};
+    };
+    if (p.latency) field({}, number(s.pingMs) + " ms", ping);
+    if (p.jitter) field("JIT", number(s.pingMs < 0 ? -1 : s.jitterMs), White);
+    if (p.fps) field("FPS", number(fps > 0 ? static_cast<int>(std::round(fps)) : -1), White);
+    if (p.tps) field("TPS", decimal(s.tps100), tps);
+    if (p.mspt) field("MSPT", decimal(s.mspt100), mspt);
+    if (count) flush();
+    return y - 3;
 }
 
 void drawTeamTop(UiRenderer& r, HudSnapshot const& state, ClientClock::time_point now, TopLayout const& layout) {
@@ -316,17 +340,22 @@ void drawPersonal(UiRenderer& r, ClientSnapshot const& s, HudPreferences const& 
     if (opt.chain && icons[0]->chain > 5)
         r.text({cx+56,y-8,55,16},std::format("×{}",icons[0]->chain),faded(White,alpha),1.15f);
 }
-void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point now, HudPreferences const& p) {
+void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point now, HudPreferences const& p,
+              float y) {
     auto const ffa = s.hud.mode == net::HudMode::FreeForAll;
     auto const layout = topLayout(r.width, p, false);
     float const w = std::min(218.f, r.width * .40f);
-    // Keep the feed out of the center stack even with large GUI scales.
-    float y = p.showPing && p.pingRight ? (r.width < 540 ? 76.f : r.width < 740 ? 50.f : 40.f) : 36.f;
-    // Allow for the 7px inset, 4px rebound and the weapon extending 4px above the text.
-    float const half = r.width * .5f - w - 11;
+    // Reserve the center only when a visible row would actually cross it.
     float const extent = layout.split ? layout.tape * .5f + (ffa ? 174.f : 87.f)
                                       : std::max(ffa ? 230.f : 114.f, layout.tape * .5f);
-    if (half < extent + 4) {
+    float const freeWidth = r.width * .5f - std::min(extent, layout.available * .5f) - 15;
+    auto name = [](bool bot, std::string const& player) { return (bot ? "[机器人] " : "") + player; };
+    if (freeWidth < w && std::any_of(s.feed.begin(), s.feed.end(), [&](auto const& item) {
+            if (now - item.received >= 5s) return false;
+            return r.textWidth(name(item.killerBot, item.killer), .79f, 15) +
+                   r.textWidth(name(item.victimBot, item.victim), .79f, 15) +
+                   (item.headshot || item.wallbang ? 46.f : 31.f) > freeWidth;
+        })) {
         float bottom = ffa ? 71.f : 48.f;
         if (!ffa && (s.hud.mode == net::HudMode::Domination || s.hud.mode == net::HudMode::SearchDestroy)) bottom += 18;
         if (s.hud.spectator || s.hud.phase != net::HudPhase::InGame) bottom += 17;
@@ -823,6 +852,7 @@ void FpsHudRenderer::resetFfa() {
     mFfa = {};
 }
 void FpsHudRenderer::reset() {
+    mFeedTarget = -1;
     mLastFrame = {};
     mFps = 0;
     resetFfa();
@@ -861,7 +891,7 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
         return;
     }
     if (modal && !p.overlayWithModal) return;
-    if (p.showPing) drawMetrics(r,s,p,mFps);
+    float const metricsBottom = drawMetrics(r, s, p, mFps);
     if (s.hud.phase < net::HudPhase::Countdown) {
         resetFfa();
         return;
@@ -871,7 +901,19 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
     bool const personalEnding = s.hud.phase == net::HudPhase::MatchEnd && s.settlement.payload;
     if (!personalEnding) drawTop(r, s.hud, p, now);
     bool const showCombatFeedback = s.hud.phase != net::HudPhase::MatchEnd;
-    if (showCombatFeedback) drawFeed(r, s, now, p);
+    float const targetY = p.pingRight ? metricsBottom + 9 : 9.f;
+    auto feedY = [&] {
+        float const t = std::clamp(std::chrono::duration<float>(now - mFeedMoved).count() / .18f, 0.f, 1.f);
+        return std::lerp(mFeedTarget, mFeedFrom, (1-t)*(1-t)*(1-t));
+    };
+    if (!p.motion || mFeedTarget < 0 || s.feed.empty()) {
+        mFeedFrom = mFeedTarget = targetY;
+    } else if (targetY != mFeedTarget) {
+        mFeedFrom = feedY();
+        mFeedTarget = targetY;
+        mFeedMoved = now;
+    }
+    if (showCombatFeedback && !s.feed.empty()) drawFeed(r, s, now, p, feedY());
     if (showCombatFeedback && !s.hud.spectator && !scoreboardHeld && !modal) drawPersonal(r,s,p,now);
     if (showCombatFeedback && s.hit.received != ClientClock::time_point{}) {
         auto const fade = 1.f - std::chrono::duration<float, std::milli>(now - s.hit.received).count() / 150.f;

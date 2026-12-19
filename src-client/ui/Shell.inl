@@ -143,6 +143,11 @@ void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
     style.volume = std::clamp(integer<int>(value,"uiVolume",65),0,100);
     style.motion = std::clamp(integer<int>(value,"uiMotion",2),0,2);
     prefs.showPing = boolean(value, "showPing", true);
+    prefs.latency = boolean(value, "metricPing", true);
+    prefs.jitter = boolean(value, "metricJit", true);
+    prefs.fps = boolean(value, "metricFps", true);
+    prefs.tps = boolean(value, "metricTps", true);
+    prefs.mspt = boolean(value, "metricMspt", true);
     prefs.pingRight = boolean(value, "pingRight", true);
     prefs.compass = boolean(value, "compass", true);
     prefs.compassLayout = std::clamp(integer<int>(value, "compassLayout", 2), 0, 2);
@@ -166,6 +171,8 @@ void ClientUiHost::Impl::storePreferences() {
             std::ofstream out(temp, std::ios::binary | std::ios::trunc);
             if (!out) return false;
             out << Json{{"schemaVersion", 1}, {"showPing", prefs.showPing}, {"pingRight", prefs.pingRight},
+                        {"metricPing",prefs.latency},{"metricJit",prefs.jitter},{"metricFps",prefs.fps},
+                        {"metricTps",prefs.tps},{"metricMspt",prefs.mspt},
                         {"compass", prefs.compass}, {"compassLayout", prefs.compassLayout},
                         {"overlayWithModal", prefs.overlayWithModal}, {"hudScale", hudScale},
                         {"keyHub",shortcuts.key[Shortcuts::Hub]},{"keyWorkshop",shortcuts.key[Shortcuts::Workshop]},
@@ -340,7 +347,7 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
             auto const label = inMatch ? (s.hud.mode == net::HudMode::FreeForAll
                                           ? std::format("名次 #{}", shellNumber(s.hud.objective, "rank"))
                                           : std::format("战局  {} : {}", s.hud.redScore, s.hud.blueScore))
-                                       : prefs.showPing && s.pingMs >= 0 ? std::format("延迟 {} 毫秒", s.pingMs)
+                                       : prefs.showPing && prefs.latency && s.pingMs >= 0 ? std::format("延迟 {} 毫秒", s.pingMs)
                                                                        : std::string("已连接");
             auto const x = prefs.pingRight ? right - statusW : 151.f;
             r.drawBadge({x, 7, statusW, 19}, label, Cyan);
@@ -636,9 +643,9 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
     constexpr float h = 306.f;
     auto const x = (r.width - w) * .5f, y = (r.height - h) * .5f;
     r.drawPanel({x, y, w, h}, Cyan);
-    constexpr std::array tabs{"常规","快捷键","音效与外观","战斗反馈"};
-    auto const tabWidth = (w-20)/4;
-    for (int i=0; i<4; ++i) {
+    constexpr std::array tabs{"常规","快捷键","音效与外观","战斗反馈","状态栏"};
+    auto const tabWidth = (w-20)/tabs.size();
+    for (size_t i=0; i<tabs.size(); ++i) {
         auto const page = static_cast<SettingsPage>(i);
         button(r,{x+10+i*tabWidth,y+4,tabWidth-2,20},tabs[i],[this,page]{selectSettings(page);},
                true,settingsPage==page ? Cyan : Muted);
@@ -650,6 +657,46 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
                [this, change] { change(); storePreferences(); }, true, on ? Cyan : Muted);
     };
     auto const second = x+15+col;
+    if (settingsPage == SettingsPage::Metrics) {
+        toggle(0,30,"性能状态栏",prefs.showPing,[this]{ prefs.showPing = !prefs.showPing; });
+        button(r,{second,y+30,col,21},prefs.pingRight ? "位置：右上" : "位置：左上",
+               [this]{ prefs.pingRight = !prefs.pingRight; storePreferences(); });
+        r.text({x+10,y+59,w-20,17},"显示指标",White,1.02f);
+        toggle(0,80,"延迟 PING",prefs.latency,[this]{ prefs.latency = !prefs.latency; });
+        toggle(col+5,80,"抖动 JIT",prefs.jitter,[this]{ prefs.jitter = !prefs.jitter; });
+        toggle(0,107,"帧率 FPS",prefs.fps,[this]{ prefs.fps = !prefs.fps; });
+        toggle(col+5,107,"服端 TPS",prefs.tps,[this]{ prefs.tps = !prefs.tps; });
+        toggle(0,134,"每刻耗时 MSPT",prefs.mspt,[this]{ prefs.mspt = !prefs.mspt; });
+        Rect const sample{x+10,y+167,w-20,69};
+        r.drawCard(sample);
+        r.text({sample.x+8,sample.y+3,sample.w-16,16},"布局示意",Muted,.85f);
+        if (prefs.metricsVisible()) {
+            int count = 0;
+            std::array<std::string,2> lines;
+            auto add = [&](bool enabled, std::string_view label) {
+                if (!enabled) return;
+                auto& line = lines[count++ / 3];
+                if (!line.empty()) line += "   ";
+                line += label;
+            };
+            add(prefs.latency,"49 ms");
+            add(prefs.jitter,"JIT 5");
+            add(prefs.fps,"FPS 107");
+            add(prefs.tps,"TPS 20.00");
+            add(prefs.mspt,"MSPT 4.30");
+            for (int i=0; i<2; ++i)
+                r.text({sample.x+8,sample.y+21+19*i,sample.w-16,18},lines[i],Cyan,.9f,
+                       prefs.pingRight ? Align::Right : Align::Left);
+        } else r.text(sample,prefs.showPing ? "未选择指标" : "状态栏已关闭",Muted,.9f,Align::Center);
+        r.text({x+10,y+244,w-20,18},"关闭总开关会保留已选指标。",Muted,.9f);
+        button(r,{x+10,y+278,col,21},"恢复状态栏默认",[this]{
+            prefs.showPing = prefs.pingRight = true;
+            prefs.latency = prefs.jitter = prefs.fps = prefs.tps = prefs.mspt = true;
+            storePreferences();
+        });
+        button(r,{second,y+278,col,21},"完成",[this]{dismissPreferences();});
+        return;
+    }
     auto const keys = settingsPage == SettingsPage::Keys;
     auto const effects = settingsPage == SettingsPage::Effects;
     if (settingsPage == SettingsPage::Combat) {
@@ -781,9 +828,9 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         r.text({mid-44,top+13,88,13},split ? "50  ·  06:42" : "06:42",Muted,.8f*z,Align::Center);
         if (prefs.compass)
             r.text({mid-55,preview.y+(split || above ? 2.f : 28.f),110,13},"北  |  025°  |  东北",Amber,.8f*z,Align::Center);
-        if (prefs.showPing) {
+        if (prefs.metricsVisible()) {
             auto const px = prefs.pingRight ? preview.x+preview.w-39 : preview.x+3;
-            r.text({px,preview.y+4,36,13},"32 ms",Green,.8f,Align::Center);
+            r.text({px,preview.y+4,36,13},prefs.latency ? "32 ms" : prefs.jitter ? "JIT 5" : prefs.fps ? "FPS 107" : prefs.tps ? "TPS" : "MSPT",Green,.8f,Align::Center);
         }
         r.text({preview.x+4,preview.y+26,47,14},"示意",Muted,.8f);
     } else r.text(preview,"布局预览已关闭",Muted,.88f,Align::Center);
