@@ -1,6 +1,8 @@
 - 入门
   - [项目介绍](/)
   - [版本与依赖](/compatibility.md)
+  - [下载客户端 ↗](https://github.com/owoser/BedrockOps/releases)
+  - [获取服务端 ↗](https://license.owoser.cn/store/BedrockOps-Server)
 - 玩家指南
   - [客户端安装](/client/install.md)
   - [房间与对局](/client/play.md)

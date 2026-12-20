@@ -106,7 +106,15 @@ function render(vm) {
   const article = $('.markdown-section')
   const home = vm.route.path === '/'
   document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon) })
-  const links = [...document.querySelectorAll('.sidebar-nav a')]
+  const links = [...document.querySelectorAll('.sidebar-nav a')].filter(link => {
+    if (link.getAttribute('href').startsWith('https://')) {
+      link.target = '_blank'
+      link.rel = 'noopener'
+      if (!link.querySelector('svg')) link.insertAdjacentHTML('afterbegin', icon('arrow'))
+      return false
+    }
+    return true
+  })
   links.forEach((link, index) => {
     if (!link.querySelector('svg')) link.insertAdjacentHTML('afterbegin', icon(navIcons[index] || 'box'))
   })
@@ -155,7 +163,7 @@ function layout(html, home) {
   document.body.classList.toggle('home', home)
   const article = document.createElement('template')
   article.innerHTML = html
-  article.content.querySelectorAll('.routes a').forEach(link => {
+  article.content.querySelectorAll('.routes a[href$=".md"]').forEach(link => {
     link.href = '#/' + link.getAttribute('href').replace(/\.md$/, '')
   })
   article.content.querySelectorAll('a[href*="BO-C1-example.zip"]').forEach(link => {

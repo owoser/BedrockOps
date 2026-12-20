@@ -5,7 +5,7 @@ version = "26.60.14024-120beta3"
 
 [info]
 name = "基岩行动 (Bedrock Ops)"
-description = "《基岩行动》（Bedrock Ops）— 面向 Minecraft 基岩版（LeviLamina）与 TaCZ-Bedrock 的双端战术枪战竞技模组（动态模板开房、内置 AI、观战与全配套客户端 UI/HUD）。"
+description = "《基岩行动》免费客户端，提供 TaCZ 战术竞技大厅、枪匠与对局 HUD。服主获取配套商业服务端及授权请前往 https://license.owoser.cn/store/BedrockOps-Server"
 tags = ["minigame", "equipment", "economy", "utility", "fps", "pvp", "tacz"]
 logo = "https://raw.githubusercontent.com/owoser/BedrockOps/main/assets/logo.jpg"
 

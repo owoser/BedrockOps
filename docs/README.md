@@ -5,8 +5,8 @@
 基岩行动（Bedrock Ops）是面向 Minecraft 基岩版的多人竞技模组。玩家可以在大厅浏览房间、组队对局、查看战绩。服主可以用地图模板同时开设多个房间，配置比赛规则和 AI 陪练。
 
 <div class="routes">
-<a href="client/install.md"><i data-icon="monitor"></i><span><b>玩家入门</b><small>安装客户端，加入第一局</small></span><i data-icon="arrow"></i></a>
-<a href="server/install.md"><i data-icon="server"></i><span><b>服主开服</b><small>安装服务端，激活并配置地图</small></span><i data-icon="arrow"></i></a>
+<div><a href="https://github.com/owoser/BedrockOps/releases" target="_blank" rel="noopener"><i data-icon="monitor"></i><span><b>下载免费客户端 ↗</b><small>玩家无需购买授权，选择与服务器匹配的 MCMOD</small></span></a><a href="client/install.md">客户端安装教程 →</a></div>
+<div class="host"><a href="https://license.owoser.cn/store/BedrockOps-Server" target="_blank" rel="noopener"><i data-icon="server"></i><span><b>获取商业服务端 ↗</b><small>服主前往 OWOSER 授权中心，搭建独立竞技服</small></span></a><a href="server/install.md">服务端安装与激活 →</a></div>
 </div>
 
 ## 常用文档
@@ -21,6 +21,6 @@
 
 ## 双端如何配合
 
-玩家免费安装开源客户端，无需 CDK。房间、地图和玩家数据由配套服务端管理，服主单独取得服务端安装包和授权。两端的 **Bedrock Ops 完整版本号必须一致**，包括末尾的构建时间。
+玩家免费安装开源客户端，无需 CDK。房间、地图和玩家数据由配套服务端管理，服主单独取得服务端安装包和授权。两端的 **Bedrock Ops 完整版本号必须一致**，包括构建号和 TaCZ 后缀。
 
 第三方前置和内容包由玩家与服主另行安装。项目不会随客户端分发 Minecraft、TaCZ 运行程序或第三方枪包。

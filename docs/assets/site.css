@@ -138,7 +138,13 @@ pre code { display: block; overflow-x: auto; color: var(--text); background: tra
 .routes a:hover { border-color: var(--accent); background: var(--raised) }
 .routes i:first-child { padding: 11px; background: var(--tint); border-radius: 9px; color: var(--accent) }
 .routes i:first-child svg { width: 24px; height: 24px }
-.routes i:last-child { margin-left: auto; color: var(--accent) }
+.routes > div { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
+.routes > div > a { border: 0; border-radius: 0 }
+.routes > div > a:first-child { flex: 1 }
+.routes > div > a:last-child { border-top: 1px solid var(--line); padding-block: 10px; font-size: 14px }
+.routes .host b, .sidebar-nav a[href*="license.owoser.cn/store/"] { color: #ffab60 }
+:root.light .routes .host b, :root.light .sidebar-nav a[href*="license.owoser.cn/store/"] { color: #a54400 }
+.routes .host i:first-child { background: #ff943d; color: #221509 }
 .routes b { font-size: 18px }
 .routes small { display: block; font-size: 14px; color: var(--muted) }
 .home h2 { margin-top: 30px; padding: 0; border: 0; font-size: 21px }

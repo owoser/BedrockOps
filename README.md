@@ -4,6 +4,11 @@
 
 适用于 Minecraft 基岩版 Windows x64 的原生客户端模组。提供房间交互、玩家界面与局内 HUD。玩家无需商业激活码。
 
+| 玩家 · 免费客户端 | 服主 · 商业服务端 |
+| --- | --- |
+| [下载客户端 MCMOD ↗](https://github.com/owoser/BedrockOps/releases) · [安装教程](docs/client/install.md) | **[前往 OWOSER 授权中心获取服务端 ↗](https://license.owoser.cn/store/BedrockOps-Server)** · [开服教程](docs/server/install.md) |
+| 向服主确认版本后即可安装，无需购买授权。 | 搭建独立竞技服，管理地图、房间、AI 陪练和武器商城。 |
+
 ## 中文文档
 
 **[在线文档](https://owoser.github.io/BedrockOps/)** · [仓库内阅读](docs/README.md) · [版本与依赖](docs/compatibility.md) · [客户端安装](docs/client/install.md) · [客户端配置](docs/client/configuration.md) · [服务端安装](docs/server/install.md) · [服务端配置](docs/server/configuration.md) · [更新日志](docs/changelog.md)
@@ -14,7 +19,7 @@
 
 ## 安装
 
-使用与房主完全相同的模组版本。当前开发基线为基岩版 1.26.60.05、LeviLamina 26.60.14 和 TaCZ-Bedrock 1.2.0-beta.3。请独立安装官方前置。正式发布后可从 Releases 获取客户端 .mcmod 文件，导入 LeviLauncher。仓库不包含 Minecraft 或 TaCZ 的运行程序和枪包。
+使用与房主完全相同的模组版本。当前开发基线为基岩版 1.26.60.05、LeviLamina 26.60.14 和 TaCZ-Bedrock 1.2.0-beta.3。请独立安装官方前置。从 Releases 选择与服务端同版的客户端 .mcmod 文件，导入 LeviLauncher。仓库不包含 Minecraft 或 TaCZ 的运行程序和枪包。
 
 ## 从源码构建
 
