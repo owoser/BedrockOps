@@ -909,6 +909,18 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
     // observers or when no personal receipt arrived; do not resurrect it after an explicit skip.
     bool const personalEnding = s.hud.phase == net::HudPhase::MatchEnd && s.settlement.payload;
     if (!personalEnding) drawTop(r, s.hud, p, now);
+    if (!modal && !scoreboardHeld && !s.hud.spectator && s.hud.phase == net::HudPhase::InGame) {
+        auto const ticks = data::integer(s.hud.objective, "protectionTicks");
+        float const left = ticks * .05f - std::chrono::duration<float>(now - s.hud.received).count();
+        if (left > 0.f) {
+            float const pulse = p.motion ? .91f + .09f * std::cos(6.28f * left) : 1.f;
+            auto const ice = faded(Color{.40f,.91f,1.f}, pulse * std::min(1.f, left * 2.f));
+            float const x = r.width * .5f, y = r.height * .5f + 23.f;
+            r.icon({x-47,y,13,13}, "hud_spawn_shield.png", ice, "+", true);
+            r.text({x-32,y,80,13}, std::format("出生保护  {:.1f}s",std::ceil(left*10.f)*.1f),
+                        ice,.78f,Align::Left);
+        }
+    }
     bool const showCombatFeedback = s.hud.phase != net::HudPhase::MatchEnd;
     float const targetY = p.pingRight ? metricsBottom + 9 : 9.f;
     auto feedY = [&] {

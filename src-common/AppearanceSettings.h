@@ -19,7 +19,9 @@ struct NameTagConfig {
     bool revealOnDamageDealt = true;
     bool revealOnDamageReceived = true;
     bool showBotNameTags = true;
+    bool spawnProtectionVisuals = true;
     double enemyVisibleSeconds = 2.0;
+    std::string spawnProtectionColor = "#67FFFF";
     // Enemy occlusion is an invariant, not a server or client preference.
     bool operator==(NameTagConfig const&) const = default;
 };
@@ -35,7 +37,7 @@ struct TeamAppearanceConfig {
 };
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(NameTagConfig, enabled, lobbyAlwaysVisible, teammateAlwaysVisible,
-    teammateThroughWalls, revealOnSight, revealOnDamageDealt, revealOnDamageReceived, showBotNameTags, enemyVisibleSeconds)
+    teammateThroughWalls, revealOnSight, revealOnDamageDealt, revealOnDamageReceived, showBotNameTags, spawnProtectionVisuals, enemyVisibleSeconds, spawnProtectionColor)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TeamAppearanceConfig, enabled, applyInWaitingRoom, applyToBots, armorStyle, redColor, blueColor)
 
 inline std::optional<std::uint32_t> teamColorRgb(std::string_view text) {
@@ -56,6 +58,7 @@ struct AppearanceSettings {
         auto const& team = teamAppearance;
         auto const red = teamColorRgb(team.redColor), blue = teamColorRgb(team.blueColor);
         return std::isfinite(seconds) && seconds >= 0.5 && seconds <= 10.0 && red && blue && *red != *blue
+            && teamColorRgb(nameTags.spawnProtectionColor)
             && (team.armorStyle == "full_leather" || team.armorStyle == "helmet");
     }
 

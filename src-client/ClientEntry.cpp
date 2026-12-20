@@ -2,6 +2,7 @@
 #include "ll/api/memory/MemoryOperators.h"
 
 #include "ClientEntry.h"
+#include "LoaderCompatibility.h"
 #include "covers/CoverCache.h"
 #include "integration/ClientTaczGateway.h"
 #include "net/GamePackets.h"
@@ -17,11 +18,6 @@
 #include "mc/client/game/ClientInstance.h"
 
 namespace gamemod_tacz::client {
-namespace {
-bool isSupportedLoaderVersion(ll::data::Version const& v) {
-    return v.major > 26 || (v.major == 26 && (v.minor > 60 || (v.minor == 60 && v.patch >= 14)));
-}
-} // namespace
 
 ClientEntry& ClientEntry::getInstance() {
     static ClientEntry instance;
@@ -31,8 +27,8 @@ ClientEntry::ClientEntry() : mSelf(*ll::mod::NativeMod::current()), mUi(mSession
 
 bool ClientEntry::load() {
     auto const version = ll::getLoaderVersion();
-    if (!isSupportedLoaderVersion(version)) {
-        mSelf.getLogger().error("BedrockOps (client) requires LeviLamina >=26.60.14, got {}", version.to_string());
+    if (!gamemod_tacz::supportsLoader(version.major, version.minor, version.patch, version.preRelease.has_value())) {
+        mSelf.getLogger().error("BedrockOps (client) requires stable LeviLamina {}, got {}", gamemod_tacz::loaderRange, version.to_string());
         return false;
     }
     if (!ClientTaczGateway::getInstance().supportsInstalledSdk()) {

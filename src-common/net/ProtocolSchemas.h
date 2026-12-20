@@ -156,6 +156,7 @@ struct HostConfigDto {
     bool        templateAllowsExplode = false;
     bool        templateAllowsGlass   = false;
     bool        scoreLocked = false, durationLocked = false;
+    double      spawnProtectionSec    = 2.5; // zero disables protection
     bool        friendlyFire          = false;
     bool        botsEnabled           = false;
     int         botTargetCount        = 0;
@@ -289,6 +290,7 @@ inline void to_json(nlohmann::json& j, HostConfigDto const& v) {
         {"templateAllowsExplode", v.templateAllowsExplode},
         {"templateAllowsGlass",   v.templateAllowsGlass  },
         {"scoreLocked", v.scoreLocked}, {"durationLocked", v.durationLocked},
+        {"spawnProtectionSec", v.spawnProtectionSec},
         {"friendlyFire",          v.friendlyFire         },
         {"botsEnabled",           v.botsEnabled          },
         {"botTargetCount",        v.botTargetCount       },
@@ -313,6 +315,7 @@ inline void from_json(nlohmann::json const& j, HostConfigDto& v) {
     v.templateAllowsGlass   = j.value("templateAllowsGlass", false);
     v.scoreLocked = j.value("scoreLocked", false);
     v.durationLocked = j.value("durationLocked", false);
+    v.spawnProtectionSec = j.value("spawnProtectionSec", 2.5);
     v.friendlyFire          = j.value("friendlyFire", false);
     v.botsEnabled           = j.value("botsEnabled", false);
     v.botTargetCount        = j.value("botTargetCount", 0);

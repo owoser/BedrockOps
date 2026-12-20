@@ -1,0 +1,24 @@
+{
+  "format_version": "1.8.0",
+  "render_controllers": {
+    "controller.render.bedrockops.spawn_guard": {
+      "geometry": "Geometry.bo_guard",
+      "materials": [
+        {
+          "*": "Material.bo_guard"
+        }
+      ],
+      "textures": [
+        "Texture.bo_guard"
+      ],
+      "light_color_multiplier": 1.0,
+      "ignore_lighting": true,
+      "overlay_color": {
+        "r": "math.floor((q.mark_variant < 16777216 ? q.mark_variant - 8388608 : q.mark_variant / 2) / 65536) / 255",
+        "g": "math.mod(math.floor((q.mark_variant < 16777216 ? q.mark_variant - 8388608 : q.mark_variant / 2) / 256), 256) / 255",
+        "b": "math.mod((q.mark_variant < 16777216 ? q.mark_variant - 8388608 : q.mark_variant / 2), 256) / 255",
+        "a": 1.0
+      }
+    }
+  }
+}

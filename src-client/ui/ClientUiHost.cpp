@@ -63,7 +63,7 @@ using Screen = net::ScreenKind;
 using Attachments = std::vector<std::pair<std::string, std::string>>;
 enum class Input {
     None, RoomCode, JoinPassword, CreatePassword, HostPassword, Search, CreateSearch, AdminSearch, AdminPrice,
-    LoadoutName, CoverUrl, CoverDescription, TeamRed, TeamBlue
+    LoadoutName, CoverUrl, CoverDescription, TeamRed, TeamBlue, GuardColor
 };
 constexpr bool secretInput(Input in) {
     return in == Input::JoinPassword || in == Input::CreatePassword || in == Input::HostPassword;
@@ -75,6 +75,7 @@ constexpr TextEditPolicy inputPolicy(Input in) {
     case Input::CoverUrl: return {bedrockops::covers::kMaxUrlBytes, bedrockops::covers::kMaxUrlBytes};
     case Input::CoverDescription: return {480, 120};
     case Input::TeamRed:
+    case Input::GuardColor:
     case Input::TeamBlue: return {7, 7, EditAlphabet::HexColor};
     case Input::Search:
     case Input::AdminSearch:
@@ -545,6 +546,8 @@ struct ClientUiHost::Impl {
             return teamRed;
         case Input::TeamBlue:
             return teamBlue;
+        case Input::GuardColor:
+            return appearanceDraft.nameTags.spawnProtectionColor;
         case Input::LoadoutName:
             return loadoutName;
         default:

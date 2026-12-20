@@ -19,7 +19,8 @@
     Json originalRules, draftRules;
     ClientClock::time_point adminRequestDeadline{};
 
-    bool editingAppearance = false;
+    bool editingAppearance = false, pickingGuardColor = false;
+    void drawGuardPalette(UiRenderer&, Rect, bool editable);
     AppearanceSettings appearanceDraft;
     std::string teamRed, teamBlue, appearanceRequest;
     std::uint64_t appearanceRevision = 0, appearanceEpoch = 0;

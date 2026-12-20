@@ -614,7 +614,7 @@ void ClientUiHost::Impl::hostConsole(UiRenderer& r, Rect a, ClientSnapshot const
     bool const botHostAllowed = boolean(s.host, "botHostAllowed", true);
     auto const maxBots = std::min(seatBots, botAvailable);
     bool const botEditable = !inMatch && botsOn && botHostAllowed && maxBots > 0;
-    bool const compact = a.w < 350.f || a.h < 200.f;
+    bool const compact = a.w < 350.f || a.h < 236.f;
     if (compact) {
         auto const tabW = a.w * .5f;
         tabButton(r, {a.x, a.y, tabW - 2, 17}, "房间规则", !hostMembers, [this] {
@@ -749,6 +749,30 @@ void ClientUiHost::Impl::hostConsole(UiRenderer& r, Rect a, ClientSnapshot const
             }, false, botEditable);
             break;
         }
+        case 10:
+        case 11: {
+            auto const seconds = real(inMatch ? s.host : hostDraft, "spawnProtectionSec", 2.5f);
+            bool const enabled = seconds > 0;
+            bool const can = !inMatch && s.host.contains("spawnProtectionSec");
+            auto set = [this](float value) {
+                hostDraft["spawnProtectionSec"] = value;
+                hostDirty = true;
+            };
+            if (i == 10) {
+                r.text({a.x,y,w-60,17}, "出生保护", can ? White : Muted, .8f);
+                button(r,{a.x+w-54,y,54,17}, enabled ? "开启" : "关闭",
+                       [set,enabled] { set(enabled ? 0.f : 2.5f); }, can, enabled ? Green : Muted);
+            } else {
+                r.text({a.x,y,w-94,16}, "保护秒数", can && enabled ? White : Muted,.8f);
+                button(r,{a.x+w-87,y,18,16}, "−", [set,seconds] { set(std::clamp(seconds-.5f,.5f,30.f)); },
+                       can && seconds > .5f);
+                r.text({a.x+w-66,y,42,16}, enabled ? std::format("{:g}s", seconds) : "—",
+                       can && enabled ? Cyan : Muted,.81f,Align::Center);
+                button(r,{a.x+w-18,y,18,16}, "+", [set,seconds] { set(std::clamp(seconds+.5f,.5f,30.f)); },
+                       can && enabled && seconds < 30);
+            }
+            break;
+        }
         default:
             break;
         }
@@ -756,12 +780,12 @@ void ClientUiHost::Impl::hostConsole(UiRenderer& r, Rect a, ClientSnapshot const
     auto const foot = a.y + a.h - 18;
     if (!compact || !hostMembers) {
         if (compact) {
-            rows(r, {a.x, a.y, a.w, a.h - 21.f}, 10, 19.f, [&](int i, Rect b) { renderRule(i, b.y); });
+            rows(r, {a.x, a.y, a.w, a.h - 21.f}, 12, 19.f, [&](int i, Rect b) { renderRule(i, b.y); });
         } else {
-            auto const step = std::clamp((a.h - 40.f) / 10.f, 16.f, 20.f);
-            for (int i = 0; i < 10; ++i)
+            auto const step = std::clamp((a.h - 40.f) / 12.f, 16.f, 20.f);
+            for (int i = 0; i < 12; ++i)
                 renderRule(i, a.y + 17.f + static_cast<float>(i) * step);
-            auto const hintY = a.y + 17.f + 10.f * step;
+            auto const hintY = a.y + 17.f + 12.f * step;
             if (foot - hintY >= 22.f)
                 r.drawBadge({a.x, hintY, w, 18.f}, inMatch ? "本局规则已锁定" : hostDirty ? "草稿 · 尚未提交" : "已同步服务端配置",
                             inMatch || hostDirty ? Amber : Cyan);
@@ -779,7 +803,7 @@ void ClientUiHost::Impl::hostConsole(UiRenderer& r, Rect a, ClientSnapshot const
                 if (hostMatchInProgress(*current)) {
                     // Do not send stale rule edits made before the match locked them.
                     for (auto const* key : {"mode", "targetScore", "matchTimeSec", "botsEnabled", "botTargetCount",
-                                            "botDifficulty"})
+                                            "botDifficulty", "spawnProtectionSec"})
                         update[key] = field(current->host, key);
                 }
                 if (session.sendRoomAction(Room::UpdateHostConfig, std::move(update))) {

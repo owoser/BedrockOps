@@ -14,7 +14,7 @@
     bool editingInput() const {
         return focused != Input::None && inputScreen == screen && inputDialog == dialog &&
                !tab && !settlementVisible() && dropdown.id.empty() && !mapCoverOpen && !coverConsentOpen &&
-               ((focused != Input::TeamRed && focused != Input::TeamBlue) ||
+               ((focused != Input::TeamRed && focused != Input::TeamBlue && focused != Input::GuardColor) ||
                 (screen == Screen::AdminPanel && adminTab == AdminTab::Rooms && editingAppearance));
     }
     void inputChanged() {
