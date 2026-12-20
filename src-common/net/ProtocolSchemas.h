@@ -45,10 +45,11 @@ enum class RoomActionType : std::uint8_t {
     QueryPlayerCenter = 16,
     QueryMapPresentation = 17,
     RequestLocalCover = 18,
+    RequestHealthSync = 19,
 };
 
 [[nodiscard]] constexpr bool isValidRoomAction(std::uint8_t action) noexcept {
-    return action <= static_cast<std::uint8_t>(RoomActionType::RequestLocalCover);
+    return action <= static_cast<std::uint8_t>(RoomActionType::RequestHealthSync);
 }
 
 enum class RoomSyncKind : std::uint8_t {

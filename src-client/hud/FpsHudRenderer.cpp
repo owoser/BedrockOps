@@ -369,6 +369,9 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
         float const elapsed = std::chrono::duration<float>(now - s.feedShiftAt).count();
         y += 17 * (1 - smooth(elapsed / .195f));
     }
+    auto const self = ffa && !s.hud.spectator ? data::str(s.hud.objective, "selfName") : std::string{};
+    constexpr Color mint{70.f/255, 230.f/255, 177.f/255}, coral{1.f, 98.f/255, 107.f/255};
+    constexpr Color cold{226.f/255, 232.f/255, 240.f/255}, slate{162.f/255, 177.f/255, 195.f/255};
     for (auto const& item : s.feed) {
         float const t = std::chrono::duration<float>(now - item.received).count();
         if (t >= 5) continue;
@@ -378,7 +381,13 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
         float const offset = p.motion == 2   ? 68 * (1 - u) * (1 - u) * (1 - u) - 4 * wave * wave + 72 * v * v
                              : p.motion == 1 ? 14 * (1 - smooth(u) + smooth(v))
                                              : 0.f;
+        bool const killed = !self.empty() && !item.victimBot && item.victim == self;
+        bool const scored = !self.empty() && !item.killerBot && item.killer == self;
+        bool const involved = scored || killed;
+        auto const leftColor = !ffa ? teamColor(item.killerTeam) : scored ? mint : killed ? coral : cold;
+        auto const rightColor = !ffa ? teamColor(item.victimTeam) : killed ? mint : scored ? coral : slate;
         float const right = r.width - 7 + offset;
+        if (involved) r.fill({right + 2, y + 2, 2, 11}, faded(killed ? coral : mint, a));
         auto const killer = (item.killerBot ? "[机器人] " : "") + item.killer;
         auto const victim = (item.victimBot ? "[机器人] " : "") + item.victim;
         bool const mark = item.headshot || item.wallbang;
@@ -389,7 +398,7 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
         float const vx = right - victimWidth;
         float const gun = vx - (mark ? 40.f : 25.f);
         shadowLabel(r, {gun - 2 - space + victimWidth, y, space - victimWidth, 15}, killer,
-                    faded(teamColor(item.killerTeam), a), .79f, Align::Right);
+                    faded(leftColor, a), .79f, Align::Right);
         auto const icon = [&](float x, float size, std::string_view file, Color color, std::string_view fallback) {
             auto const top = y + (15 - size) * .5f;
             r.icon({x + 1, top + 1, size, size}, file, {0, 0, 0, .7f * a}, fallback, true);
@@ -399,7 +408,7 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
         if (mark)
             icon(vx - 15, 13, item.headshot ? "kill_headshot.png" : "kill_wallbang.png", Amber,
                  item.headshot ? "H" : "W");
-        shadowLabel(r, {vx, y, victimWidth, 15}, victim, faded(teamColor(item.victimTeam), a), .79f, Align::Right);
+        shadowLabel(r, {vx, y, victimWidth, 15}, victim, faded(rightColor, a), .79f, Align::Right);
         y += 17 * (p.motion ? 1 - smooth((t - 4.805f) / .195f) : 1.f);
     }
 }

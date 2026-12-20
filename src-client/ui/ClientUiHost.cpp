@@ -29,6 +29,9 @@
 #include "mc/client/gui/screens/UIScene.h"
 #include "mc/client/input/KeyboardManager.h"
 #include "mc/client/player/LocalPlayer.h"
+#include "mc/world/attribute/SharedAttributes.h"
+#include "mc/world/attribute/AttributeInstance.h"
+#include "mc/world/attribute/AttributeInstanceConstRef.h"
 #include "mc/world/item/ItemStack.h"
 
 #include <Windows.h>
@@ -340,7 +343,41 @@ struct ClientUiHost::Impl {
     MenuAudio audio;
     CombatAudio combatAudio;
     LocalFace face;
-    ClientClock::time_point avatarDue{}, hoverAt{};
+    ClientClock::time_point avatarDue{}, hoverAt{}, healthDue{};
+    bool lowHealthSeen = false;
+    struct Recovery {
+        ClientClock::time_point hold{}, sampled{}, nextProbe{};
+        bool leaveSent = false, syncDown = false, manual = false;
+        int probes = 0;
+        std::int64_t match = 0;
+    } recovery;
+
+    // Independent of HUD visibility, mouse capture and the pause menu.
+    void pollRecoveryKeys() {
+        auto const now = ClientClock::now();
+        std::unique_lock lock(mutex);
+        if (!enabled) return;
+        auto& state = recovery;
+        if (now - state.sampled < 15ms) return;
+        if (now - state.sampled > 300ms) state.hold = {};
+        state.sampled = now;
+        auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+        bool const chord = down(VK_CONTROL) && down(VK_SHIFT) && foregroundInputWindow();
+        bool const leave = chord && down(VK_F10) && !down(VK_F9);
+        bool const sync = chord && down(VK_F9) && !down(VK_F10);
+        if (!leave) { state.hold = {}; state.leaveSent = false; }
+        if (!sync) state.syncDown = false;
+        if (!leave && !sync) return;
+        auto const snap = session.snapshot();
+        if (!snap->accepted || !isInActiveMatch(*snap)) { state.hold = {}; return; }
+        if (sync && !std::exchange(state.syncDown, true)) state.manual = true;
+        if (!leave || state.leaveSent) return;
+        if (state.hold == ClientClock::time_point{}) state.hold = now;
+        if (now - state.hold < 2s) return;
+        state.leaveSent = true;
+        lock.unlock();
+        if (auto ci = ll::service::bedrock::getClientInstance()) ci->requestLeaveGameAsync();
+    }
     struct Style {
         bool sound = true, hover = true, avatar = true, outer = true;
         int volume = 65, motion = 2;
@@ -931,7 +968,9 @@ struct ClientUiHost::Impl {
         frameFx = {};
         lastCueSeq = 0;
         face = {};
-        avatarDue = {};
+        avatarDue = healthDue = {};
+        recovery = {};
+        lowHealthSeen = false;
         settingsContextValid = false;
         suppressedKeys.fill(false);
         forwardedKeys.fill(false);
@@ -1553,6 +1592,7 @@ void ClientUiHost::Impl::drawDialog(UiRenderer& r, ClientSnapshot const& s) {
 }
 
 void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
+    pollRecoveryKeys();
     if (event.screenView().getScreenName() != "hud_screen") return;
     auto ci = ll::service::bedrock::getClientInstance();
     if (!ci) return;
@@ -1907,12 +1947,56 @@ void ClientUiHost::disable() {
         }
 }
 void ClientUiHost::tickAvatar() {
+    m->pollRecoveryKeys();
     std::lock_guard lock(m->mutex);
     auto const now = ClientClock::now();
-    if (!m->enabled || !m->style.avatar || now < m->avatarDue) return;
-    m->avatarDue = now + 1s;
+    if (!m->enabled) return;
     auto ci = ll::service::bedrock::getClientInstance();
-    m->face.sample(ci ? ci->getLocalPlayer() : nullptr, m->style.outer);
+    auto* player = ci ? ci->getLocalPlayer() : nullptr;
+    if (m->style.avatar && now >= m->avatarDue) {
+        m->avatarDue = now + 1s;
+        m->face.sample(player, m->style.outer);
+    }
+    // Level ticks continue independently of HUD rendering and avatar settings.
+    auto const s = m->session.snapshot();
+    if (!player || !s->accepted || s->hud.spectator || s->hud.phase != net::HudPhase::InGame) {
+        m->lowHealthSeen = false;
+        m->recovery.nextProbe = {};
+        m->recovery.manual = false;
+        return;
+    }
+    auto const health = player->getAttribute(SharedAttributes::HEALTH());
+    AttributeInstance const* hp = health.mPtr;
+    if (!hp) return;
+    float const value = hp->mCurrentValue;
+    bool const dead = value <= 0.f || !player->isAlive();
+    bool const low = value > 0.f && value <= 1.f;
+    if (!low) m->lowHealthSeen = false;
+    auto const match = integer<std::int64_t>(s->hud.objective, "matchId", 0);
+    if (match <= 0) return;
+    auto& state = m->recovery;
+    if (match != state.match) {
+        state.match = match;
+        state.nextProbe = {};
+        m->healthDue = {};
+        m->lowHealthSeen = false;
+    }
+    // Positive HP may arrive while the native death overlay still hides the deployment UI.
+    bool const missing = isRespawnLocked(*s) && !m->modalInput() && m->dialog == Dialog::None;
+    if (!missing) state.nextProbe = {};
+    else if (state.nextProbe == ClientClock::time_point{}) {
+        state.nextProbe = now + 3s;
+        state.probes = 0;
+    }
+    bool const probe = missing && state.probes < 2 && now >= state.nextProbe;
+    if (now < m->healthDue || !(state.manual || probe || dead || (low && !m->lowHealthSeen))) return;
+    m->healthDue = now + 2500ms;
+    if (m->session.sendRoomAction(Room::RequestHealthSync,
+        {{"matchId", match}, {"dead", dead}, {"restore", state.manual || probe}})) {
+        m->lowHealthSeen = low;
+        state.manual = false;
+        if (probe) { ++state.probes; state.nextProbe = now + 5s; }
+    }
 }
 void ClientUiHost::reset() {
     std::lock_guard lock(m->mutex);
