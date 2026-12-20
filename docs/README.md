@@ -9,6 +9,11 @@
 <div class="host"><a href="https://license.owoser.cn/store/BedrockOps-Server" target="_blank" rel="noopener"><i data-icon="server"></i><span><b>获取商业服务端 ↗</b><small>服主前往 OWOSER 授权中心，搭建独立竞技服</small></span></a><a href="server/install.md">服务端安装与激活 →</a></div>
 </div>
 
+## QQ 交流群
+
+- [玩家交流群 · A我的世界基岩版服务器（国际版） ↗](https://qm.qq.com/q/VNuN6BTWGm)　`995056604`
+- [服主交流群 · OWOSER奶龙&开发&资源分享 ↗](https://qm.qq.com/q/vmqLMAiTQs)　`863040320`
+
 ## 常用文档
 
 - [版本与依赖](compatibility.md) · 核对游戏、加载器和双端构建

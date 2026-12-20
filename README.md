@@ -8,6 +8,7 @@
 | --- | --- |
 | [下载客户端 MCMOD ↗](https://github.com/owoser/BedrockOps/releases) · [安装教程](docs/client/install.md) | **[前往 OWOSER 授权中心获取服务端 ↗](https://license.owoser.cn/store/BedrockOps-Server)** · [开服教程](docs/server/install.md) |
 | 向服主确认版本后即可安装，无需购买授权。 | 搭建独立竞技服，管理地图、房间、AI 陪练和武器商城。 |
+| [玩家交流群 · A我的世界基岩版服务器（国际版） ↗](https://qm.qq.com/q/VNuN6BTWGm)　`995056604` | [服主交流群 · OWOSER奶龙&开发&资源分享 ↗](https://qm.qq.com/q/vmqLMAiTQs)　`863040320` |
 
 ## 中文文档
 

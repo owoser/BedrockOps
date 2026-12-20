@@ -8,12 +8,14 @@
   - [房间与对局](/client/play.md)
   - [客户端配置](/client/configuration.md)
   - [战斗音效包](/client/soundpacks.md)
+  - [玩家 QQ 群 ↗](https://qm.qq.com/q/VNuN6BTWGm)
 - 服主指南
   - [服务端安装](/server/install.md)
   - [授权与迁移](/server/license.md)
   - [服务端配置](/server/configuration.md)
   - [地图与房间管理](/server/admin.md)
   - [单服性能实测](/server/performance.md)
+  - [服主 QQ 群 ↗](https://qm.qq.com/q/vmqLMAiTQs)
 - 更多
   - [更新日志](/changelog.md)
   - [常见问题](/faq.md)
