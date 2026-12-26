@@ -11,6 +11,7 @@ void ClientHelloPacket::write(::BinaryStream& stream) const {
     stream.writeUnsignedVarInt(capabilityFlags, nullptr, nullptr);
     stream.writeString(resourcePackDigest, nullptr, nullptr);
     stream.writeBool(hudEnabled, nullptr, nullptr);
+    if (capabilityFlags & CapabilityFlags::kThrowVersion) stream.writeString(throwVersion, nullptr, nullptr);
 }
 
 ::Bedrock::Result<void> ClientHelloPacket::read(::ReadOnlyBinaryStream& stream) {
@@ -37,6 +38,11 @@ void ClientHelloPacket::write(::BinaryStream& stream) const {
         return nonstd::make_unexpected(hud.error());
     }
     hudEnabled = hud.value();
+    throwVersion.clear();
+    if (capabilityFlags & CapabilityFlags::kThrowVersion) {
+        if (auto res = stream.getString(throwVersion, kMaxShortStringBytes); !res)
+            return nonstd::make_unexpected(res.error());
+    }
     return {};
 }
 

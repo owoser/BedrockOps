@@ -25,6 +25,7 @@ public:
     static constexpr bool                      Optional       = kOptionalForPeer;
 
     std::string   clientModVersion;
+    std::string   throwVersion;
     std::uint32_t protocolVersion = kProtocolVersion;
     std::uint32_t capabilityFlags = CapabilityFlags::kAll;
     std::string   resourcePackDigest;

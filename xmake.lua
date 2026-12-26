@@ -3,6 +3,7 @@ add_rules("mode.debug", "mode.release")
 local targetType = "client"
 local llVersion = "26.60.14"
 local taczVersionRange = ">=1.2.0-beta.3 <2.0.0"
+local bedrockThrowVersionRange = ">=1.0.1 <2.0.0"
 
 if is_plat("windows") then
     set_toolchains("clang-cl")
@@ -66,6 +67,15 @@ rule("gamemod.modpacker")
             end
         end
         assert(taczDeps == 1, "Manifest must declare exactly one TaCZ dependency: " .. template)
+        local bedrockThrowDeps = 0
+        for _, dependency in ipairs(rendered.dependencies or {}) do
+            if dependency.name == "BedrockThrow" then
+                bedrockThrowDeps = bedrockThrowDeps + 1
+                assert(dependency.version == bedrockThrowVersionRange,
+                       "Manifest BedrockThrow version range mismatch: " .. template)
+            end
+        end
+        assert(bedrockThrowDeps == 1, "Manifest must declare exactly one BedrockThrow dependency: " .. template)
 
         local outputdir = path.join(os.projectdir(), "bin", variables.modName)
         if os.isdir(outputdir) then

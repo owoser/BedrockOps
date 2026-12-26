@@ -13,6 +13,7 @@ $versionPath = Join-Path $root 'version.json'
 $lipPath = Join-Path $root 'lip.toml'
 $release = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
 $taczRange = '>=1.2.0-beta.3 <2.0.0'
+$bedrockThrowRange = '>=1.0.1 <2.0.0'
 
 $parts = $release.leviLaminaVersion -split '\.'
 if ($parts.Count -ne 3 -or $release.leviLaminaVersion -notmatch '^\d+\.\d+\.\d+$' -or
@@ -49,6 +50,13 @@ function Assert-TaczDependency($Manifest, [string]$Context) {
     }
 }
 
+function Assert-BedrockThrowDependency($Manifest, [string]$Context) {
+    $found = @($Manifest.dependencies | Where-Object { $_.name -ceq 'BedrockThrow' })
+    if ($found.Count -ne 1 -or $found[0].version -cne $bedrockThrowRange) {
+        throw "${Context}: expected exactly one required BedrockThrow dependency with version '$bedrockThrowRange'"
+    }
+}
+
 # Validate lip.toml format=4, version, logo, dependencies, asset URLs, and pinned SDK bytes.
 $lipCheckScript = @'
 import hashlib, pathlib, sys, tomllib
@@ -56,6 +64,7 @@ import hashlib, pathlib, sys, tomllib
 root = pathlib.Path(sys.argv[1])
 expected_ver = sys.argv[2]
 tacz_range = sys.argv[3]
+bedrock_throw_range = sys.argv[4]
 data = tomllib.loads((root / "lip.toml").read_text(encoding="utf-8"))
 assert data.get("format") == 4, f"expected lip format=4, got {data.get('format')}"
 assert data.get("id") == "github.com/owoser/BedrockOps", f"unexpected lip id: {data.get('id')}"
@@ -74,6 +83,7 @@ for side in ("client",):
     deps = matched[0].get("deps", {})
     assert deps.get("github.com/LiteLDev/LeviLamina") == ">=26.60.14 <26.61.0", f"unexpected {side} LL dep: {deps}"
     assert deps.get("github.com/MRUIAW/TACZ-Bedrock") == tacz_range, f"unexpected {side} TaCZ dep: {deps}"
+    assert deps.get("github.com/owoser/BedrockThrow") == bedrock_throw_range, f"unexpected {side} BedrockThrow dep: {deps}"
     assets = matched[0].get("assets", [])
     assert len(assets) == 1, f"expected 1 asset entry for {side}"
     ext = "mcmod" if side == "client" else "zip"
@@ -102,18 +112,19 @@ assert hashlib.sha256(sdk_text(sdk / "README.md")).hexdigest() == "32338697ab48d
 assert not any(p.suffix.lower() == ".dll" for p in sdk.rglob("*")), "TaCZ SDK must not contain runtime DLLs"
 # https://github.com/curl/curl/blob/curl-8_21_0/COPYING
 assert hashlib.sha256(sdk_text(root / "third_party" / "curl" / "COPYING")).hexdigest() == "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681", "curl 8.21.0 license notice mismatch"
-print("lip.toml, official TaCZ beta.3 SDK, and curl 8.21.0 notice validation OK")
+print("lip.toml, BedrockThrow dependency, official TaCZ beta.3 SDK, and curl notice validation OK")
 '@
 
 # -E ignores PYTHONOPTIMIZE so the validation assertions cannot be disabled by the environment.
-$lipCheckScript | & python -E - $root $release.version $taczRange
+$lipCheckScript | & python -E - $root $release.version $taczRange $bedrockThrowRange
 if ($LASTEXITCODE -ne 0) {
-    throw 'lip.toml, TaCZ SDK or curl notice validation failed'
+    throw 'lip.toml, dependency, TaCZ SDK or curl notice validation failed'
 }
 
 foreach ($manifestName in @('manifest-client.json')) {
     $template = Get-Content -LiteralPath (Join-Path $root $manifestName) -Raw | ConvertFrom-Json
     Assert-TaczDependency $template $manifestName
+    Assert-BedrockThrowDependency $template $manifestName
 }
 Write-Host "Release metadata validated: v$($release.version), LL $($release.leviLaminaVersion)"
 if ($ValidateOnly) { return }
@@ -228,6 +239,7 @@ try {
             throw "Stale or mismatched $currentSide manifest (got version=$($builtManifest.version), platform=$($builtManifest.platform))"
         }
         Assert-TaczDependency $builtManifest "Built $currentSide manifest"
+        Assert-BedrockThrowDependency $builtManifest "Built $currentSide manifest"
         $expectedDll = Join-Path $builtDir 'BedrockOps.dll'
         $dlls = @(Get-ChildItem -LiteralPath $builtDir -Recurse -File -Force -Filter '*.dll')
         if ($dlls.Count -ne 1 -or $dlls[0].FullName -ine $expectedDll) {
@@ -248,6 +260,8 @@ try {
         }
         Assert-NoRuntimeData $stageModDir
         Assert-CurlNotice $stageModDir $currentSide
+        $stagedManifest = Get-Content -LiteralPath (Join-Path $stageModDir 'manifest.json') -Raw | ConvertFrom-Json
+        Assert-BedrockThrowDependency $stagedManifest "Staged $currentSide manifest"
 
         # Replace the mirror on each run. Copy-Item would otherwise merge stale files
         # and nest source directories inside pre-existing destination directories.

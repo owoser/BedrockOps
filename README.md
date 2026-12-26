@@ -20,7 +20,7 @@
 
 ## 安装
 
-使用与房主完全相同的模组版本。当前开发基线为基岩版 1.26.60.05、LeviLamina 26.60.14 和 TaCZ-Bedrock 1.2.0-beta.3。请独立安装官方前置。从 Releases 选择与服务端同版的客户端 .mcmod 文件，导入 LeviLauncher。仓库不包含 Minecraft 或 TaCZ 的运行程序和枪包。
+使用与房主完全相同的模组版本。当前开发基线为基岩版 1.26.60.05、LeviLamina 26.60.14 和 TaCZ-Bedrock 1.2.0-beta.3。从 BO 14026 起，请安装和服务器同版的 [BedrockThrow 正式客户端](https://github.com/owoser/BedrockThrow/releases/tag/v1.0.1)（最低 1.0.1）。请独立安装官方前置。从 Releases 选择与服务端同版的客户端 .mcmod 文件，导入 LeviLauncher。仓库不包含 Minecraft 或 TaCZ 的运行程序和枪包。
 
 ## 从源码构建
 

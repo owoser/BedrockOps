@@ -1,6 +1,7 @@
 #include "net/ClientNetSession.h"
 
 #include "net/GamePackets.h"
+#include "ThrowCompatibility.h"
 #include "covers/CoverCache.h"
 #include "ll/api/io/Logger.h"
 #include "ll/api/mod/NativeMod.h"
@@ -286,7 +287,10 @@ struct ClientNetSession::Impl {
     }
 
     void receive(net::ServerWelcomePacket const& packet) {
-        state.accepted = packet.accepted && packet.serverProtocolVersion == net::kProtocolVersion;
+        bool const matched = (packet.serverCapabilities & net::CapabilityFlags::kThrowVersion) != 0;
+        state.accepted = packet.accepted && packet.serverProtocolVersion == net::kProtocolVersion && matched;
+        if (packet.accepted && !matched)
+            ll::mod::NativeMod::current()->getLogger().warn("服务器未校验 BedrockThrow 版本，请同步更新基岩行动双端。");
         rejected = !state.accepted;
         state.hudActive = state.accepted && packet.hudActive;
         state.serverCapabilities = packet.serverCapabilities;
@@ -903,7 +907,8 @@ void ClientNetSession::tick() {
             hello->capabilityFlags =
                 net::CapabilityFlags::kUiNative | net::CapabilityFlags::kFpsHud | net::CapabilityFlags::kRttProbe |
                 net::CapabilityFlags::kMapPresentation | net::CapabilityFlags::kCombatFeedback |
-                net::CapabilityFlags::kTickStats;
+                net::CapabilityFlags::kTickStats | net::CapabilityFlags::kThrowVersion;
+            hello->throwVersion = compatibleThrowVersion();
             if (m->tacz) hello->capabilityFlags |= net::CapabilityFlags::kTaczSdk;
         } else if (canPing && m->state.accepted && (m->state.serverCapabilities & net::CapabilityFlags::kRttProbe) &&
                    now >= m->nextPing) {
