@@ -70,6 +70,21 @@ int freeSettingsKey(Shortcuts const& shortcuts) {
         if (!used(code)) return code;
     return Shortcuts::settingsCode; // Unreachable with three legacy bindings; valid() still guards the result.
 }
+int freeBindingKey(Shortcuts const& shortcuts, Shortcuts::Action action, std::initializer_list<int> preferred) {
+    for (auto code : preferred) {
+        bool used = false;
+        for (int i = 0; i < Shortcuts::Count; ++i) used = used || (i != action && shortcuts.key[i] == code);
+        if (!used && Shortcuts::allowed(code, action)) return code;
+    }
+    auto const first = action == Shortcuts::Throwable ? static_cast<int>('0') : 0x70;
+    auto const last = action == Shortcuts::Throwable ? static_cast<int>('9') : 0x7b;
+    for (int code = first; code <= last; ++code) {
+        bool used = false;
+        for (int i = 0; i < Shortcuts::Count; ++i) used = used || (i != action && shortcuts.key[i] == code);
+        if (!used && Shortcuts::allowed(code, action)) return code;
+    }
+    return action == Shortcuts::Throwable ? '3' : 'C';
+}
 } // namespace
 
 void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
@@ -116,11 +131,16 @@ void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
     saved.key[Shortcuts::Hub] = integer(value,"keyHub",saved.key[Shortcuts::Hub]);
     saved.key[Shortcuts::Workshop] = integer(value,"keyWorkshop",saved.key[Shortcuts::Workshop]);
     saved.key[Shortcuts::Scores] = integer(value,"keyScores",saved.key[Shortcuts::Scores]);
+    if (value.contains("keyLoadout")) saved.key[Shortcuts::Loadout] = integer(value,"keyLoadout",saved.key[Shortcuts::Loadout]);
+    else saved.key[Shortcuts::Loadout] = freeBindingKey(saved, Shortcuts::Loadout, {'C','B','F','I','J','K','L','M','N','O','P','R','U','V','X','Y'});
+    if (value.contains("keyThrowable")) saved.key[Shortcuts::Throwable] = integer(value,"keyThrowable",saved.key[Shortcuts::Throwable]);
     if (value.contains("keySettings")) {
         saved.key[Shortcuts::Settings] = integer(value,"keySettings",-1);
         if (saved.valid()) shortcuts = saved;
     } else if (legacyShortcutsValid(saved)) {
-        // Preserve legacy bindings even when F8 already belonged to another action; only choose a free F key for settings.
+        // Keep the older actions and pick free keys for the newly added shortcuts and settings.
+        if (!value.contains("keyThrowable"))
+            saved.key[Shortcuts::Throwable] = freeBindingKey(saved, Shortcuts::Throwable, {'3','4','5','6','7','8','9','0','1','2'});
         saved.key[Shortcuts::Settings] = freeSettingsKey(saved);
         if (saved.valid()) shortcuts = saved;
     }
@@ -175,8 +195,9 @@ void ClientUiHost::Impl::storePreferences() {
                         {"metricTps",prefs.tps},{"metricMspt",prefs.mspt},
                         {"compass", prefs.compass}, {"compassLayout", prefs.compassLayout},
                         {"overlayWithModal", prefs.overlayWithModal}, {"hudScale", hudScale},
-                        {"keyHub",shortcuts.key[Shortcuts::Hub]},{"keyWorkshop",shortcuts.key[Shortcuts::Workshop]},
-                        {"keyScores",shortcuts.key[Shortcuts::Scores]},{"keySettings",shortcuts.key[Shortcuts::Settings]},
+                        {"keyHub",shortcuts.key[Shortcuts::Hub]},{"keyLoadout",shortcuts.key[Shortcuts::Loadout]},
+                        {"keyWorkshop",shortcuts.key[Shortcuts::Workshop]},{"keyScores",shortcuts.key[Shortcuts::Scores]},
+                        {"keyThrowable",shortcuts.key[Shortcuts::Throwable]},{"keySettings",shortcuts.key[Shortcuts::Settings]},
                         {"combatPack",combatAudio.selected},{"combatVolume",prefs.combat.volume},
                         {"combatSound",prefs.combat.sound},{"combatHits",prefs.combat.hits},
                         {"combatKills",prefs.combat.kills},{"combatAssists",prefs.combat.assists},
@@ -275,7 +296,7 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
     bool const rootNavigation = !inMatch && !deployLocked && !hasRoomMembership(s) &&
                                 screen != Screen::LeaveConfirm && !waitingScreen;
     bool const narrow = r.width < 570.f || r.width / r.height <= 1.42f;
-    bool const waitingBack = screen == Screen::HostConsole || (screen == Screen::Gunsmith && !waitingRoomId.empty());
+    bool const waitingBack = loadoutPage || screen == Screen::HostConsole || (screen == Screen::Gunsmith && !waitingRoomId.empty());
     bool const canClose = !(deployLocked && waitingScreen);
     float const rail = !rootNavigation ? 0.f : narrow ? 33.f : std::clamp(r.width * .157f, 98.f, 138.f);
     r.fill({0, 0, r.width, r.height}, Back);
@@ -293,9 +314,25 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
         right -= 31;
     }
     if (waitingBack) {
-        button(r, {right - 68, 6, 68, 21}, deployLocked ? "返回部署" : "返回等待区",
-               [this] { setScreen(Screen::WaitingHub, false); });
+        bool const inRoom = !str(s.waiting, "roomId").empty();
+        button(r, {right - 68, 6, 68, 21}, inRoom ? (deployLocked ? "返回部署" : "返回等待区") : "返回",
+               [this, inRoom] {
+                   if (loadoutPage) {
+                       loadoutPage = false;
+                       if (!inRoom) setScreen(loadoutReturnScreen, false);
+                   } else setScreen(Screen::WaitingHub, false);
+               });
         right -= 74;
+    }
+    if (!loadoutPage && (waitingScreen || (!isInActiveMatch(s) && hasRoomMembership(s))) &&
+        (!isInActiveMatch(s) || deployLocked || roundDeployment(s))) {
+        Rect const b{right - 54.f, 6.f, 54.f, 21.f};
+        button(r, b, "战备", [this] {
+            loadoutReturnScreen = screen;
+            loadoutPage = true;
+            gun(Gun::RequestSync);
+        }, true, Cyan);
+        right -= 60.f;
     }
     if (s.accepted) {
         drawSettingsButton(r, {right - 23, 6, 23, 21});
@@ -409,20 +446,28 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
         };
         float y = ShellTop + 42;
         auto const go = [&](Screen next, std::string_view label, std::string_view icon) {
-            nav(y, label, icon, screen == next && !reportsPage, [this, next] {
+            nav(y, label, icon, screen == next && !reportsPage && !loadoutPage, [this, next] {
+                loadoutPage = false;
                 if (!isInActiveMatch(*session.snapshot())) setScreen(next);
             });
             y += 24;
         };
         go(Screen::PlayerHub, "行动总览", "ui_dogtag.png");
         go(Screen::RoomLobby, "房间大厅", "ui_match.png");
+        nav(y, "战备", "hud_preset_kit.png", loadoutPage, [this] {
+            loadoutReturnScreen = screen;
+            loadoutPage = true;
+            listOffset = 0;
+            gun(Gun::RequestSync);
+        });
+        y += 24;
         go(Screen::Gunsmith, "枪匠台", "ui_gunsmith.png");
         go(Screen::ArmoryShop, title(Screen::ArmoryShop), "ui_shop_tag.png");
         go(Screen::SupplyCenter, "物资中心", "ui_supply_crate.png");
         r.fill({6, y + 1, rail - 13, 1}, Line);
         y += 6;
         auto const report = [&](ReportPage page, std::string_view label, std::string_view icon) {
-            nav(y, label, icon, screen == Screen::PlayerHub &&
+            nav(y, label, icon, !loadoutPage && screen == Screen::PlayerHub &&
                 (reportsPage == page || (page == ReportPage::History && reportsPage == ReportPage::Report)), [this, page] {
                 auto const latest = session.snapshot();
                 if (hasRoomMembership(*latest) || isInActiveMatch(*latest)) return;
@@ -440,7 +485,8 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
                 [this] { if (!isInActiveMatch(*session.snapshot())) setScreen(Screen::AdminPanel); }, Amber);
     }
     float rightAction = shellX + shellW;
-    if (screen == Screen::RoomLobby && dialog == Dialog::None) {
+    if (loadoutPage) pageTitle = "战备方案";
+    else if (screen == Screen::RoomLobby && dialog == Dialog::None) {
         constexpr float actionsWidth = 115.f;
         drawRoomLobbyActions(r, {rightAction - actionsWidth, ShellTop + 6.f, actionsWidth, 21.f}, s);
         rightAction -= actionsWidth + 5.f;
@@ -462,7 +508,8 @@ Rect ClientUiHost::Impl::drawShell(UiRenderer& r, ClientSnapshot const& s, bool 
                [this] { openLastMatchReport(); }, hasLast);
         rightAction -= 99.f;
     }
-    if (screen == Screen::PlayerHub && !reportsPage && rightAction-shellX > 163.f)
+    if (loadoutPage) r.text({shellX+81,ShellTop+5,78,24}, "LOADOUT", Muted,.8f);
+    else if (screen == Screen::PlayerHub && !reportsPage && rightAction-shellX > 163.f)
         r.text({shellX+81,ShellTop+5,78,24}, "OVERVIEW", Muted,.8f);
     r.text({shellX, ShellTop + 4.f, std::max(0.f, rightAction - shellX - 9.f), 25.f},
            pageTitle, White, 1.32f);
@@ -732,34 +779,33 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         return;
     }
     if (keys) {
-        constexpr std::array hints{"大厅中打开", "打开或返回", "按住查看，松开收起", "战斗或全局界面打开"};
+        constexpr std::array hints{"大厅中打开", "管理五套出战方案", "进入枪匠台改装", "按住查看，松开收起", "战斗中切换投掷物", "战斗或全局界面打开"};
         for (int i = 0; i < Shortcuts::Count; ++i) {
             auto const action = static_cast<Shortcuts::Action>(i);
             auto const active = listening == action;
-            float const top = y + 30 + i * 44.f;
-            Rect const row{x+10,top,w-20,40};
+            float const top = y + 24 + i * 31.f;
+            Rect const row{x+10,top,w-20,29};
             r.drawCard(row,active);
-            r.text({x+20,top+4,w-153,17},Shortcuts::labels[i],active ? Cyan : White,1.08f);
-            r.text({x+20,top+21,w-153,15},hints[i],Muted,.87f);
-            button(r,{x+w-123,top+7,103,26},active ? "请按新键…" : shortcuts.name(action),
+            r.text({x+20,top+1,w-153,14},Shortcuts::labels[i],active ? Cyan : White,.98f);
+            r.text({x+20,top+15,w-153,12},hints[i],Muted,.78f);
+            button(r,{x+w-123,top+2,103,24},active ? "请按新键…" : shortcuts.name(action),
                    [this,action,active] {
                        bindingHint.clear();
                        listening = active ? Shortcuts::Count : action;
                    },true,active ? Amber : Cyan);
         }
-        r.text({x+11,y+207,w-22,17},bindingHint.empty()
+         r.text({x+11,y+211,w-22,15},bindingHint.empty()
                ? (listening == Shortcuts::Count ? "点击键位后按新键，Esc 取消。" : "正在等待按键，Esc 取消。")
                : bindingHint, bindingHint.empty() ? Cyan : Amber);
-        r.text({x+11,y+226,w-22,15},"支持字母、F1–F12 和数字小键盘。",Muted,.87f);
-        r.text({x+11,y+242,w-22,15},"保留 W A S D E Q T Z，Tab 仅用于计分板。",Muted,.87f);
-        r.text({x+11,y+258,w-22,14},"F8 为默认设置键；冲突会在改键时拒绝。",Muted,.87f);
-        button(r,{x+10,y+278,col,21},"恢复默认键位",[this] {
+         r.text({x+11,y+227,w-22,14},"支持字母、数字、F1–F12 和数字小键盘。",Muted,.82f);
+         r.text({x+11,y+242,w-22,14},"保留 W A S D E Q T Z，Tab 仅用于计分板。",Muted,.82f);
+         button(r,{x+10,y+261,col,21},"恢复默认键位",[this] {
             shortcuts = {};
             tab = false;
             selectSettings(SettingsPage::Keys);
             storePreferences();
         });
-        button(r,{second,y+278,col,21},"完成",[this]{dismissPreferences();});
+         button(r,{second,y+261,col,21},"完成",[this]{dismissPreferences();});
         return;
     }
     if (effects) {

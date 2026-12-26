@@ -1,7 +1,7 @@
 format = 4
 id = "github.com/owoser/BedrockOps"
 # BO = LL major.minor.(patch * 1000 + revision)-TaCZ
-version = "26.60.14024-120beta3"
+version = "26.60.14025-120beta3"
 
 [info]
 name = "基岩行动 (Bedrock Ops)"

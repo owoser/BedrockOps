@@ -61,6 +61,7 @@ using Gun = net::GunsmithActionType;
 using Eco = net::EconomyActionType;
 using Screen = net::ScreenKind;
 using Attachments = std::vector<std::pair<std::string, std::string>>;
+bool roundDeployment(ClientSnapshot const&);
 enum class Input {
     None, RoomCode, JoinPassword, CreatePassword, HostPassword, Search, CreateSearch, AdminSearch, AdminPrice,
     LoadoutName, CoverUrl, CoverDescription, TeamRed, TeamBlue, GuardColor
@@ -159,6 +160,7 @@ std::string productEntity(Json const& item, Json const& gunsmith, std::string_vi
 void drawTaczPreview(UiRenderer& r, Rect box, std::string_view id, bool part, std::string_view fallback) {
     auto const& gateway = ClientTaczGateway::getInstance();
     auto const texture = part ? gateway.resolveAttachmentTexturePath(id) : gateway.resolveGunTexturePath(id);
+    if (!part && r.colorGunImage(box, texture)) return;
     if (!r.imageFile(box, texture)) r.icon(box, fallback, Cyan, "+", true);
 }
 
@@ -187,12 +189,11 @@ std::string_view slotName(std::string_view name) {
     return name.starts_with("slot_") ? name.substr(5) : name;
 }
 constexpr std::array<std::string_view, 7> weaponTypes{"rifle", "smg", "sniper", "mg", "shotgun", "pistol", "rpg"};
-constexpr std::array<std::string_view, 10> gunsmithFilterLabels{
-    "全部", "步枪", "冲锋枪", "狙击枪", "机枪", "霰弹枪", "手枪", "重武器", "", "其他"};
 constexpr int attachmentCategory = 8, otherWeaponCategory = 9;
 
 int weaponCategory(Json const& entry, std::string_view entityId) {
     auto const category = str(entry, "category");
+    if (category == "rpg") return 7;
     if (category == "attachment") return attachmentCategory;
     if (category == "melee" || category == "tactical") return otherWeaponCategory;
     auto type = str(entry, "weaponType");
@@ -444,8 +445,8 @@ struct ClientUiHost::Impl {
     std::string status, roomCode, password, search, createSearch, adminSearch, loadoutName, adminPrompt;
     Json context, hostDraft, hostReceived, loadout, buyItem, pendingAdmin;
     std::string selectedRoom, pendingJoinCode, joinError, selectedMember, selectedTemplate, shopHash, buyNonce;
-    int mode = 0, listOffset = 0, listLimit = 0, shopCategory = 0, slot = 1, selectedPart = 0, gunsmithTab = 0, gunsmithPane = 0;
-    int gunsmithWeaponCategory = 0;
+    int mode = 0, listOffset = 0, listLimit = 0, shopCategory = 0, slot = 1, selectedPart = 0, gunsmithPane = 0;
+    int copySourceSlot = 1, throwableSlot = 0, loadoutPicker = 0;
     bool teamPickerOpen = false, waitingCatalogRequested = false, waitingLoadoutPane = false, waitingPresets = false;
     std::string waitingRoomId, pendingTeamChoice, sentTeamChoice;
     std::uint64_t teamChoiceFeedbackSeq = 0;
@@ -455,7 +456,8 @@ struct ClientUiHost::Impl {
     int waitingRosterOffset = 0, waitingRosterLimit = 0, respawnCooldownPeak = 0;
     int savedWaitingRoster = 0, savedHostRoster = 0;
     bool wasRespawnLocked = false;
-    bool privateRoom = false, secondary = false, supplies = false, gunsDirty = false;
+    bool privateRoom = false, secondary = false, supplies = false, gunsDirty = false, loadoutPage = false;
+    Screen loadoutReturnScreen = Screen::PlayerHub;
     InspectState inspectState = InspectState::None;
     std::uint64_t inspectFeedbackSeq = 0;
     ClientClock::time_point inspectDeadline{};
@@ -847,6 +849,7 @@ struct ClientUiHost::Impl {
         listLimit = 0;
         tab = false;
         if (next == Screen::CloseAll) {
+            loadoutPage = false;
             visible = false;
             mouseOwnership(false);
             lastClosedAt = ClientClock::now();
@@ -862,7 +865,6 @@ struct ClientUiHost::Impl {
             hostRequestRevision = requests ? session.snapshot()->hostRevision : 0;
         }
         if (next == Screen::Gunsmith) {
-            gunsDirty = false;
             gunRevision = 0;
             clearPreview();
         }
@@ -993,7 +995,6 @@ struct ClientUiHost::Impl {
         pageViews = {};
         adminSearch.clear();
         adminTab = AdminTab::Overview;
-        gunsmithWeaponCategory = 0;
         resetAdminPage();
         resetPlayView();
         resetReports();
@@ -1002,6 +1003,7 @@ struct ClientUiHost::Impl {
         purchasePending = false;
         walletRequestedEpoch.reset();
         gunRevision = 0;
+        loadoutPage = false;
         gunsDirty = false;
         hostDraft = {};
         hostReceived = {};
@@ -1015,7 +1017,6 @@ struct ClientUiHost::Impl {
         shopCategory = 0;
         slot = 1;
         selectedPart = 0;
-        gunsmithTab = 0;
         gunsmithPane = 0;
         privateRoom = false;
         secondary = false;
@@ -1192,6 +1193,17 @@ struct ClientUiHost::Impl {
             } else if (code == shortcuts.key[Shortcuts::Scores] && dialog == Dialog::None && focused == Input::None &&
                        focusedDropdown.empty() && isInActiveMatch(*session.snapshot())) {
                 tab = true;
+            } else if (code == shortcuts.key[Shortcuts::Throwable] && dialog == Dialog::None && focused == Input::None &&
+                       focusedDropdown.empty() && isInActiveMatch(*session.snapshot()) &&
+                       boolean(session.snapshot()->host, "allowThrowables", true) &&
+                       boolean(session.snapshot()->host, "throwablesAvailable", true)) {
+                room(Room::SwitchThrowable);
+            } else if (code == shortcuts.key[Shortcuts::Loadout] && dialog == Dialog::None && focused == Input::None &&
+                       (!isInActiveMatch(*session.snapshot()) || isRespawnLocked(*session.snapshot()) ||
+                        roundDeployment(*session.snapshot()))) {
+                loadoutReturnScreen = screen;
+                loadoutPage = true;
+                gun(Gun::RequestSync);
             } else if (code == VK_TAB && (!textFields.empty() || !dropdownAnchors.empty())) {
                 cycleModalFocus((GetKeyState(VK_SHIFT) & 0x8000) != 0);
             } else if (code == shortcuts.key[Shortcuts::Workshop] && focused == Input::None && dialog == Dialog::None &&
@@ -1233,6 +1245,11 @@ struct ClientUiHost::Impl {
             auto ci = inspecting ? ll::service::bedrock::getClientInstance() : nullptr;
             // TaCZ must receive both halves of Z and ESC while its own scene is open.
             if (snap->accepted && (!inspecting || (ci && ci->getMouseGrabbed() && gameScene(*ci)))) {
+                if (code == shortcuts.key[Shortcuts::Throwable] &&
+                    (!isInActiveMatch(*snap) || !field(snap->hud.objective, "throwables").is_object())) {
+                    if (held) forwardedKeys[index] = true;
+                    return;
+                }
                 event.cancel();
                 if (held) *held = true;
                 bool const inMatch = isInActiveMatch(*snap), deployLocked = isRespawnLocked(*snap);
@@ -1240,6 +1257,15 @@ struct ClientUiHost::Impl {
                     openPreferences();
                 } else if (code == shortcuts.key[Shortcuts::Scores]) {
                     tab = true;
+                } else if (code == shortcuts.key[Shortcuts::Throwable] && inMatch &&
+                           boolean(snap->host, "allowThrowables", true) &&
+                           boolean(snap->host, "throwablesAvailable", true)) {
+                    room(Room::SwitchThrowable);
+                } else if (code == shortcuts.key[Shortcuts::Loadout] && (!inMatch || deployLocked || roundDeployment(*snap))) {
+                    if (screen == Screen::CloseAll) setScreen(hasRoomMembership(*snap) ? Screen::WaitingHub : Screen::PlayerHub, false);
+                    loadoutReturnScreen = screen;
+                    loadoutPage = true;
+                    gun(Gun::RequestSync);
                 } else if (code == shortcuts.key[Shortcuts::Workshop] && (!inMatch || deployLocked)) {
                     if (deployLocked && !inspecting) openWaitingGunsmith(*snap);
                     else setScreen(Screen::Gunsmith);
@@ -1313,6 +1339,7 @@ struct ClientUiHost::Impl {
         scrollRows(r, a, count, step, listOffset, listLimit, std::forward<F>(row));
     }
     void playerHub(UiRenderer&, Rect, ClientSnapshot const&);
+    void drawLoadoutPage(UiRenderer&, Rect, ClientSnapshot const&);
     void roomLobby(UiRenderer&, Rect, ClientSnapshot const&);
     void resetWaitingRoom();
     void syncWaitingRoom(ClientSnapshot const&);
@@ -1774,7 +1801,7 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
             // Fullscreen companion pages are opaque. Any opt-in HUD summary is painted
             // in the shell header, not behind the controls. The scoreboard shortcut still shows full scores.
             framePrefs.overlayWithModal = false;
-            hud.draw(frame, s, framePrefs, visible && !scoreboardOverModal, tab);
+            hud.draw(frame, s, framePrefs, visible && !scoreboardOverModal, tab, shortcuts.name(Shortcuts::Throwable));
         }
     }
     targets.clear();
@@ -1842,7 +1869,9 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         r.text(a, "正在等待服务端取消建房…", Amber, 1.f, Align::Center);
         return;
     }
-    switch (screen) {
+    if (loadoutPage) {
+        drawLoadoutPage(r, a, s);
+    } else switch (screen) {
     case Screen::PlayerHub:
         if (reportsPage) drawReports(r, a, s);
         else playerHub(r, a, s);
@@ -1883,8 +1912,9 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
             ? std::format("{}{} 战绩板", deployLocked && waitingScreen ? "选择出战方案后立即复活  ·  " : "",
                           shortcuts.name(Shortcuts::Scores))
             : showTeamPicker(s) && waitingScreen ? std::string("先选阵营，再确认  ·  ESC 关闭")
-            : std::format("{} 玩家中心    {} 枪匠台    ESC 关闭",
-                          shortcuts.name(Shortcuts::Hub), shortcuts.name(Shortcuts::Workshop));
+             : std::format("{} 玩家中心    {} 战备    {} 枪匠台    {} 切换投掷物    ESC 关闭",
+                           shortcuts.name(Shortcuts::Hub), shortcuts.name(Shortcuts::Loadout),
+                           shortcuts.name(Shortcuts::Workshop), shortcuts.name(Shortcuts::Throwable));
         r.fill({a.x, r.height - 16, a.w, 1}, Line);
         auto const footerWidth = offerCoverConsent ? a.w - 115.f : a.w;
         Rect const footer{a.x, r.height - 15, footerWidth, 14};

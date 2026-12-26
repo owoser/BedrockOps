@@ -42,6 +42,10 @@
 
     bool editingReserve = false;
     int reserveDraftPrimary = 6, reserveDraftSecondary = 3;
+    int reserveDraftThrowables = 2, reserveDraftHeavy = 1;
+    bool reserveAllowThrowables = true, reserveAllowHeavy = true;
+    bool reserveThrowableRespawn = true, reserveHeavyRespawn = true;
+    bool reserveThrowableKill = false, reserveHeavyKill = false;
     std::string reserveRequest;
     std::uint64_t reserveRevision = 0, reserveEpoch = 0;
     void openReserve();

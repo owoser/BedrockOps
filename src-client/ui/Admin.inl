@@ -102,6 +102,11 @@ void ClientUiHost::Impl::resetAdminPage() {
     editingReserve = false;
     reserveDraftPrimary = 6;
     reserveDraftSecondary = 3;
+    reserveDraftThrowables = 2;
+    reserveDraftHeavy = 1;
+    reserveAllowThrowables = reserveAllowHeavy = true;
+    reserveThrowableRespawn = reserveHeavyRespawn = true;
+    reserveThrowableKill = reserveHeavyKill = false;
     reserveRequest.clear();
     reserveRevision = reserveEpoch = 0;
     adminSearch.clear();
@@ -824,6 +829,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             return;
         }
         auto const& defaults = field(s.admin, "config");
+        auto const& taczDefaults = field(defaults, "tacz");
         auto const& options = list(*it, "modes");
         bool const team = std::ranges::any_of(options, [](Json const& m) { return m != "ffa"; });
         auto effective = [&](char const* k) {
@@ -831,8 +837,20 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             return v ? v : integer(defaults, k);
         };
         auto const limit = effective("maxPlayers");
-        bool const valid = effective("minPlayers") <= limit && (!team || limit % 2 == 0);
-        rows(r, a, 7, 24.f, [&](int i, Rect b) {
+        auto const throwableCap = std::clamp(integer(taczDefaults, "throwableCount", 2), 0, 8);
+        auto const heavyCap = std::clamp(integer(taczDefaults, "heavyReserveMagazines", 1), 0, 8);
+        auto const throwableMode = integer(draftRules, "throwablesMode", -1);
+        auto const heavyMode = integer(draftRules, "heavyWeaponsMode", -1);
+        auto const throwableRuleCount = integer(draftRules, "throwableCount", -1);
+        auto const heavyRuleCount = integer(draftRules, "heavyReserveMagazines", -1);
+        bool const valid = effective("minPlayers") <= limit && (!team || limit % 2 == 0) &&
+                           throwableMode >= -1 && throwableMode <= 1 && heavyMode >= -1 && heavyMode <= 1 &&
+                           (throwableMode != 1 || boolean(taczDefaults, "allowThrowables", true)) &&
+                           (heavyMode != 1 || boolean(taczDefaults, "allowHeavyWeapons", true)) &&
+                           (throwableRuleCount == -1 || (throwableRuleCount >= 0 && throwableRuleCount <= throwableCap)) &&
+                           (heavyRuleCount == -1 || (heavyRuleCount >= 0 && heavyRuleCount <= heavyCap));
+        auto const modeText = [](int value) { return value < 0 ? "继承" : value == 0 ? "禁用" : "允许"; };
+        rows(r, a, 11, 24.f, [&](int i, Rect b) {
             auto const x = b.x, y = b.y, w = b.w;
             if (i == 0) {
                 r.text(b, "房间规则  /  " + str(*it, "displayName") + "  ·  仅新房间生效", White, .91f);
@@ -856,11 +874,43 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                 },allowed && value<rule.hi);
             } else if (i == 5) {
                 auto const hint = team ? std::format("每队上限 {} 人",limit/2) : std::format("个人死斗 · {} 人",limit);
-                r.text(b,valid ? hint + "  ·  AI 占参战名额" : "请核对人数范围和团队偶数上限",valid ? Cyan : Amber,.84f);
+                r.text(b,valid ? hint + "  ·  AI 占参战名额" : "请核对人数、规则模式与补给上限",valid ? Cyan : Amber,.84f);
+            } else if (i == 6 || i == 7) {
+                bool const throwable = i == 6;
+                auto const key = throwable ? "throwablesMode" : "heavyWeaponsMode";
+                auto const label = throwable ? "投掷物规则" : "重型武器规则";
+                auto const capKey = throwable ? "allowThrowables" : "allowHeavyWeapons";
+                auto const value = integer(draftRules, key, -1);
+                bool const serverAllows = boolean(taczDefaults, capKey, true);
+                int const next = value < 0 ? (serverAllows ? 1 : 0) : value == 1 ? 0 : -1;
+                r.text({x,y,w-125,18}, label, White, .84f);
+                button(r,{x+w-122,y,120,18},modeText(value),[this,key,next]{draftRules[key]=next;},
+                       allowed && (next != 1 || serverAllows),value == 0 ? Amber : Cyan);
+            } else if (i == 8 || i == 9) {
+                bool const throwable = i == 8;
+                auto const key = throwable ? "throwableCount" : "heavyReserveMagazines";
+                auto const label = throwable ? "每投掷位数量" : "重型备弹弹匣";
+                int const cap = throwable ? throwableCap : heavyCap;
+                int const raw = integer(draftRules, key, -1);
+                int const value = raw < 0 ? cap : std::min(raw, cap);
+                r.text({x,y,w-91,18}, label, White, .84f);
+                button(r,{x+w-88,y,20,18},"−",[this,key,value]{draftRules[key]=std::max(0,value-1);},allowed && value>0);
+                r.text({x+w-66,y,44,18},raw < 0 ? std::format("继承 · {}",cap) : std::to_string(value),
+                       raw < 0 ? Muted : Cyan,.81f,Align::Center);
+                button(r,{x+w-20,y,20,18},"+",[this,key,value]{draftRules[key]=std::min(8,value+1);},allowed && value<cap);
+                button(r,{x+w-140,y,49,18},raw < 0 ? "继承" : "自定义",[this,key,raw,value]{
+                    draftRules[key]=raw < 0 ? value : -1;
+                },allowed,raw < 0 ? Cyan : Amber);
             } else {
                 float const width = w/3.f;
                 button(r,{x,y,width-3,18},"返回",[this]{roomRulesTemplate.clear(); listOffset=0;});
-                button(r,{x+width,y,width-3,18},"全部继承",[this]{for(auto& v:draftRules) v=0;},allowed);
+                button(r,{x+width,y,width-3,18},"全部继承",[this]{
+                    for (auto it=draftRules.begin(); it!=draftRules.end(); ++it) {
+                        auto const key=it.key();
+                        it.value() = key == "throwablesMode" || key == "heavyWeaponsMode" ||
+                                     key == "throwableCount" || key == "heavyReserveMagazines" ? -1 : 0;
+                    }
+                },allowed);
                 button(r,{x+2*width,y,width-3,18},"保存规则",[this]{
                     adminCommand({{"op","template_room_rules"},{"id",roomRulesTemplate},
                                   {"expected",originalRules},{"rules",draftRules}});
@@ -1103,7 +1153,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                allowed && !setupActive && integer<std::uint64_t>(s.admin, "botSettingsRevision") != 0 &&
                    botNavigationRequestId.empty());
         button(r, {a.x + (entryW + 3.f) * 2.f, a.y, entryW, 18.f},
-               narrowEntry ? "备弹倍率" : "备弹倍率 · 1–32", [this] { openReserve(); },
+               narrowEntry ? "武器补给" : "武器与投掷物补给", [this] { openReserve(); },
                allowed && !setupActive && integer<std::uint64_t>(adminReserveConfig(s), "reserveRevision") != 0);
         a.y += 21.f;
         a.h -= 21.f;
@@ -1156,9 +1206,12 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             auto const protection =
                 std::format("禁炸 {} · 禁碎 {} · 备弹 {}/{}", onOff(boolean(c, "blockExplosiveTerrainDamage")),
                             onOff(boolean(c, "blockBulletGlassBreak")), primaryMags, secondaryMags);
+            auto const& tacz = field(c, "tacz");
+            auto const tactical = std::format("投掷物 {} · 重型 {} · 每位 {} 枚", onOff(boolean(tacz,"allowThrowables",true)),
+                                              onOff(boolean(tacz,"allowHeavyWeapons",true)), integer(tacz,"throwableCount",2));
             if (compact && i == 1) {
                 textLine(1.f, b.w - 10.f, toggles);
-                textLine(14.f, b.w - 10.f, protection);
+                textLine(14.f, b.w - 10.f, protection + " · " + tactical);
             } else {
                 textLine(1.f, b.w - 10.f,
                          std::format("配置 · {} · 人数 {}–{} · 目标 {}", str(c, "language", "—"),
@@ -1168,7 +1221,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                          std::format("倒数 {}s · 局长 {}s · 重生 {}s · 保护 {:g}s", integer(c, "countdownSec"),
                                      integer(c, "matchDurationSec"), integer(c, "respawnDelaySec"),
                                      real(c, "spawnProtectionSec")));
-                if (!compact) textLine(27.f, b.w - 10.f, toggles + " · " + protection);
+                if (!compact) textLine(27.f, b.w - 10.f, toggles + " · " + protection + " · " + tactical);
             }
             return;
         }

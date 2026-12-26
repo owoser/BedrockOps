@@ -46,10 +46,11 @@ enum class RoomActionType : std::uint8_t {
     QueryMapPresentation = 17,
     RequestLocalCover = 18,
     RequestHealthSync = 19,
+    SwitchThrowable = 20,
 };
 
 [[nodiscard]] constexpr bool isValidRoomAction(std::uint8_t action) noexcept {
-    return action <= static_cast<std::uint8_t>(RoomActionType::RequestHealthSync);
+    return action <= static_cast<std::uint8_t>(RoomActionType::SwitchThrowable);
 }
 
 enum class RoomSyncKind : std::uint8_t {
@@ -157,6 +158,8 @@ struct HostConfigDto {
     bool        templateAllowsGlass   = false;
     bool        scoreLocked = false, durationLocked = false;
     double      spawnProtectionSec    = 2.5; // zero disables protection
+    bool        allowThrowables = true, allowHeavyWeapons = true;
+    bool        throwablesAvailable = true, heavyWeaponsAvailable = true;
     bool        friendlyFire          = false;
     bool        botsEnabled           = false;
     int         botTargetCount        = 0;
@@ -213,6 +216,7 @@ struct GunsmithLoadoutSlotDto {
     std::string                                      secondaryGunId;
     std::string                                      meleeId;
     std::string                                      tacticalId;
+    std::string tacticalId2, heavyGunId;
     std::vector<std::pair<std::string, std::string>> primaryAttachments;
     std::vector<std::pair<std::string, std::string>> secondaryAttachments;
     bool                                             isActive = false;
@@ -291,6 +295,8 @@ inline void to_json(nlohmann::json& j, HostConfigDto const& v) {
         {"templateAllowsGlass",   v.templateAllowsGlass  },
         {"scoreLocked", v.scoreLocked}, {"durationLocked", v.durationLocked},
         {"spawnProtectionSec", v.spawnProtectionSec},
+        {"allowThrowables", v.allowThrowables}, {"allowHeavyWeapons", v.allowHeavyWeapons},
+        {"throwablesAvailable", v.throwablesAvailable}, {"heavyWeaponsAvailable", v.heavyWeaponsAvailable},
         {"friendlyFire",          v.friendlyFire         },
         {"botsEnabled",           v.botsEnabled          },
         {"botTargetCount",        v.botTargetCount       },
@@ -316,6 +322,10 @@ inline void from_json(nlohmann::json const& j, HostConfigDto& v) {
     v.scoreLocked = j.value("scoreLocked", false);
     v.durationLocked = j.value("durationLocked", false);
     v.spawnProtectionSec = j.value("spawnProtectionSec", 2.5);
+    v.allowThrowables = j.value("allowThrowables", true);
+    v.allowHeavyWeapons = j.value("allowHeavyWeapons", true);
+    v.throwablesAvailable = j.value("throwablesAvailable", true);
+    v.heavyWeaponsAvailable = j.value("heavyWeaponsAvailable", true);
     v.friendlyFire          = j.value("friendlyFire", false);
     v.botsEnabled           = j.value("botsEnabled", false);
     v.botTargetCount        = j.value("botTargetCount", 0);

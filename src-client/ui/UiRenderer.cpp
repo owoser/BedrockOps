@@ -16,13 +16,17 @@
 #include "mc/deps/minecraft_renderer/renderer/TexturePtr.h"
 
 #include <Windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
 #include <fstream>
+#include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace gamemod_tacz::client::ui {
@@ -63,6 +67,75 @@ Point pngDimensions(std::filesystem::path const& path) {
     if (cache.size() >= 4096) cache.clear();
     cache.emplace(path, size);
     return size;
+}
+
+std::filesystem::path croppedIconPath(std::filesystem::path const& source, bool silhouette) {
+    using Microsoft::WRL::ComPtr;
+    static std::mutex mutex;
+    static std::map<std::filesystem::path::string_type, std::filesystem::path> cache;
+    std::lock_guard lock(mutex);
+    std::error_code ec;
+    auto const sourceSize = std::filesystem::file_size(source, ec);
+    if (ec || sourceSize == 0) return {};
+    auto const sourceTime = std::filesystem::last_write_time(source, ec);
+    if (ec) return {};
+    auto const cacheKey = source.native() + (silhouette ? L"|hud|" : L"|color|") + std::to_wstring(sourceSize) + L"|" +
+                          std::to_wstring(sourceTime.time_since_epoch().count());
+    if (auto const found = cache.find(cacheKey); found != cache.end()) return found->second;
+    auto const com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE) return {};
+    struct ComExit { HRESULT status; ~ComExit() { if (SUCCEEDED(status)) CoUninitialize(); } } comExit{com};
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> converter;
+    UINT width{}, height{};
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->CreateDecoderFromFilename(source.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder)) ||
+        FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&width, &height)) || !width || !height ||
+        std::uint64_t(width) * height > 16'777'216 || FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr,
+                                     0, WICBitmapPaletteTypeCustom))) return {};
+    std::vector<BYTE> pixels(static_cast<std::size_t>(width) * height * 4);
+    if (FAILED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()), pixels.data()))) return {};
+    UINT left = width, top = height, right = 0, bottom = 0;
+    for (UINT y = 0; y < height; ++y) for (UINT x = 0; x < width; ++x) {
+        if (pixels[(static_cast<std::size_t>(y) * width + x) * 4 + 3] <= 8) continue;
+        left = std::min(left, x); top = std::min(top, y); right = std::max(right, x + 1); bottom = std::max(bottom, y + 1);
+    }
+    if (right <= left || bottom <= top) return {};
+    UINT const outW = right - left, outH = bottom - top;
+    std::vector<BYTE> cropped(static_cast<std::size_t>(outW) * outH * 4);
+    for (UINT y = 0; y < outH; ++y) for (UINT x = 0; x < outW; ++x) {
+        auto const from = (static_cast<std::size_t>(top + y) * width + left + x) * 4;
+        auto const to = (static_cast<std::size_t>(y) * outW + x) * 4;
+        for (std::size_t channel = 0; channel < 3; ++channel)
+            cropped[to + channel] = silhouette ? 255 : pixels[from + channel];
+        cropped[to + 3] = pixels[from + 3];
+    }
+    ComPtr<IWICBitmap> bitmap;
+    if (FAILED(factory->CreateBitmapFromMemory(outW, outH, GUID_WICPixelFormat32bppBGRA, outW * 4,
+                                               static_cast<UINT>(cropped.size()), cropped.data(), &bitmap))) return {};
+    auto const key = std::hash<std::filesystem::path::string_type>{}(cacheKey);
+    auto const tempRoot = std::filesystem::temp_directory_path(ec);
+    if (ec) return {};
+    auto const output = tempRoot / "BedrockOps-TaczIcons" / (std::to_wstring(key) + L".png");
+    std::filesystem::create_directories(output.parent_path(), ec);
+    if (ec) return {};
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> encoder;
+    ComPtr<IWICBitmapFrameEncode> outFrame;
+    auto format = GUID_WICPixelFormat32bppBGRA;
+    if (FAILED(factory->CreateStream(&stream)) || FAILED(stream->InitializeFromFilename(output.c_str(), GENERIC_WRITE)) ||
+        FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
+        FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
+        FAILED(encoder->CreateNewFrame(&outFrame, nullptr)) || FAILED(outFrame->Initialize(nullptr)) ||
+        FAILED(outFrame->SetSize(outW, outH)) || FAILED(outFrame->SetPixelFormat(&format)) ||
+        !IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA) || FAILED(outFrame->WriteSource(bitmap.Get(), nullptr)) ||
+        FAILED(outFrame->Commit()) || FAILED(encoder->Commit())) return {};
+    if (cache.size() >= 1024) cache.clear();
+    cache.emplace(cacheKey, output);
+    return output;
 }
 
 constexpr bool utf8Continuation(char c) {
@@ -121,6 +194,17 @@ void IconPaths::load(std::filesystem::path const& modDir) {
             mPaths.emplace(std::string(name.begin(), name.end()), std::string(path.begin(), path.end()));
         }
         ec.clear();
+    }
+    // Only register known local pack icons. No path comes from a server item ID.
+    auto const bt = base.parent_path().parent_path().parent_path() / "BedrockThrow";
+    for (auto const* item : {"m67_frag", "m18_smoke", "m84_flash", "molotov"}) {
+        for (auto const* location : {"cache/compiled", "base"}) {
+            auto const path = bt / location / "resource_pack/textures/items/bedrock_throw" / (std::string(item) + ".png");
+            if (!std::filesystem::is_regular_file(path, ec)) continue;
+            auto const utf = path.generic_u8string();
+            mPaths.emplace(std::string("bedrock_throw:") + item, std::string(utf.begin(), utf.end()));
+            break;
+        }
     }
 }
 std::string_view IconPaths::raw(std::string_view name) const {
@@ -318,6 +402,16 @@ bool UiRenderer::icon(Rect r, std::string_view name, Color c, std::string_view f
 }
 bool UiRenderer::imageFile(Rect r, std::filesystem::path const& filePath, Color tint, bool preserveAspect) {
     return image(r, filePath, tint, preserveAspect, false);
+}
+bool UiRenderer::colorGunImage(Rect r, std::filesystem::path const& filePath) {
+    if (filePath.empty() || !filePath.is_absolute()) return false;
+    auto const cached = croppedIconPath(filePath, false);
+    return !cached.empty() && imageFile(r, cached);
+}
+bool UiRenderer::silhouetteImageFile(Rect r, std::filesystem::path const& filePath, Color tint) {
+    if (filePath.empty() || !filePath.is_absolute()) return false;
+    auto const cached = croppedIconPath(filePath, true);
+    return !cached.empty() && image(r, cached, tint, true, false);
 }
 bool UiRenderer::artwork(Rect r, std::string_view name, bool cover) {
     auto const raw = mIcons.raw(name);

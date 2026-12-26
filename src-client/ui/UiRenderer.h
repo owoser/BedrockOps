@@ -75,6 +75,8 @@ class UiRenderer {
     void money(Rect r, std::string_view label, Color tint = White, float size = 1, Align align = Align::Left);
     bool icon(Rect r, std::string_view name, Color tint = White, std::string_view fallback = {}, bool fitBox = false);
     bool imageFile(Rect r, std::filesystem::path const& filePath, Color tint = {1.f, 1.f, 1.f}, bool preserveAspect = true);
+    bool colorGunImage(Rect r, std::filesystem::path const& filePath);
+    bool silhouetteImageFile(Rect r, std::filesystem::path const& filePath, Color tint = {1.f, 1.f, 1.f});
     // For an immutable, already validated local PNG from the cover cache. No frame-thread header reads.
     bool coverImage(Rect, std::filesystem::path const&, Point imageSize, bool crop, float zoom = 1.f);
     void verticalShade(Rect, Color color, float startAlpha, float endAlpha);

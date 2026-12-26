@@ -30,7 +30,8 @@ struct HudPreferences {
 class FpsHudRenderer {
   public:
     void reset();
-    void draw(ui::UiRenderer&, ClientSnapshot const&, HudPreferences const&, bool modal, bool scoreboardHeld);
+    void draw(ui::UiRenderer&, ClientSnapshot const&, HudPreferences const&, bool modal, bool scoreboardHeld,
+              std::string_view throwableKey = "3");
     void drawInspect(ui::UiRenderer&, std::string_view gunName, bool allowModify, std::string_view returnKey) const;
 
   private:

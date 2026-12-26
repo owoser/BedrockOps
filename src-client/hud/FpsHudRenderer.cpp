@@ -404,7 +404,15 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
             r.icon({x + 1, top + 1, size, size}, file, {0, 0, 0, .7f * a}, fallback, true);
             r.icon({x, top, size, size}, file, faded(color, a), fallback, true);
         };
-        icon(gun, 23, ClientTaczGateway::getInstance().classifyWeaponIcon(item.gunId), White, "x");
+        if (item.gunId.starts_with("bedrock_throw:")) {
+            icon(gun, 23, "weapon_tactical_grenade.png", White, "x");
+        } else {
+            auto const& gateway = ClientTaczGateway::getInstance();
+            auto const texture = gateway.resolveGunTexturePath(item.gunId);
+            auto const top = y - 4.f;
+            bool const drawn = r.silhouetteImageFile({gun, top, 23.f, 23.f}, texture, faded(White, a));
+            if (!drawn) icon(gun, 23, gateway.classifyWeaponIcon(item.gunId), White, "x");
+        }
         if (mark)
             icon(vx - 15, 13, item.headshot ? "kill_headshot.png" : "kill_wallbang.png", Amber,
                  item.headshot ? "H" : "W");
@@ -887,7 +895,7 @@ void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bo
     r.text({x + leftW + 5, y, keyW, h}, keys, Cyan, 1.f, Align::Right);
 }
 void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPreferences const& p, bool modal,
-                          bool scoreboardHeld) {
+                          bool scoreboardHeld, std::string_view throwableKey) {
     auto const now = ClientClock::now();
     auto const dt = std::chrono::duration<float>(now - mLastFrame).count();
     mLastFrame = now;
@@ -922,6 +930,24 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
         }
     }
     bool const showCombatFeedback = s.hud.phase != net::HudPhase::MatchEnd;
+    auto const& throwableHud = data::field(s.hud.objective, "throwables");
+    auto const activeThrowable = data::str(throwableHud, "active");
+    auto const otherThrowable = data::str(throwableHud, "other");
+    if (!modal && !scoreboardHeld && !s.hud.spectator && s.hud.phase == net::HudPhase::InGame &&
+        throwableHud.is_object() && (!activeThrowable.empty() || !otherThrowable.empty())) {
+        float const width = std::min(205.f, std::max(124.f, r.width * .22f));
+        float const x = r.width - width - 8.f;
+        float const y = r.height - 48.f;
+        Rect const panel{x, y, width, 39.f};
+        r.drawPanel(panel, Cyan);
+        r.icon({x + 5.f, y + 5.f, 15.f, 15.f}, "weapon_tactical_grenade.png", Cyan, "G", true);
+        r.text({x + 23.f, y + 2.f, width - 28.f, 16.f},
+               std::format("{}  ×{}", activeThrowable.empty() ? "空" : activeThrowable,
+                           data::integer(throwableHud, "count")), White, .82f);
+        r.text({x + 5.f, y + 18.f, width - 10.f, 13.f},
+               std::format("备用 {}  ×{}   {} 切换", otherThrowable.empty() ? "空" : otherThrowable,
+                           data::integer(throwableHud, "otherCount"), throwableKey), Cyan, .76f);
+    }
     float const targetY = p.pingRight ? metricsBottom + 9 : 9.f;
     auto feedY = [&] {
         float const t = std::clamp(std::chrono::duration<float>(now - mFeedMoved).count() / .18f, 0.f, 1.f);
