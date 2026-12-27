@@ -1,7 +1,7 @@
 {
-  "version": "26.60.14026-120beta3",
+  "version": "26.60.14027-120beta3",
   "leviLaminaVersion": "26.60.14",
-  "revision": 26,
+  "revision": 27,
   "prerelease": "120beta3",
-  "buildUnix": 1798291919
+  "buildUnix": 1798383477
 }

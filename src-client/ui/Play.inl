@@ -779,7 +779,7 @@ void ClientUiHost::Impl::hostConsole(UiRenderer& r, Rect a, ClientSnapshot const
             toggle(y, "允许投掷物", "allowThrowables", boolean(s.host, "throwablesAvailable", true), true);
             break;
         case 13:
-            toggle(y, "允许重型武器", "allowHeavyWeapons", boolean(s.host, "heavyWeaponsAvailable", true), true);
+            toggle(y, "允许重武器", "allowHeavyWeapons", boolean(s.host, "heavyWeaponsAvailable", true), true);
             break;
         default:
             break;
@@ -915,10 +915,14 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
         }
         drawTaczPreview(r, box, id, false, gateway.classifyWeaponIcon(id));
     };
-    auto drawThrowableArt = [&](Rect box, std::string const& itemId) {
-        auto const file = itemId.starts_with("bedrock_throw:") ? icons.raw(itemId) : std::string_view{};
-        if (file.empty() || !r.imageFile(box, std::filesystem::path(std::u8string(file.begin(), file.end()))))
-            r.icon(box, "weapon_tactical_grenade.png", White, "+", true);
+    auto drawThrowableArt = [&](Rect box, std::string const& id) {
+        if (id.starts_with("bedrock_throw:")) {
+            drawThrowablePreview(r, box, id);
+            return;
+        }
+        auto const item = std::ranges::find_if(throwables, [&](Json const& entry) { return str(entry, "id") == id; });
+        if (item == throwables.end()) drawThrowablePreview(r, box, Json::object(), s.gunsmith, id);
+        else drawThrowablePreview(r, box, *item, s.gunsmith, id);
     };
     auto choiceCard = [&](Rect row, std::string const& id, std::string_view label, bool isThrow,
                           bool chosen, bool enabled, auto select) {
@@ -1015,7 +1019,7 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
         r.drawCard(card);
         float const artW = card.w * .43f;
         drawGunArt({card.x + 3, card.y + 3, artW - 6, 26}, heavy);
-        r.text({card.x + artW, card.y + 1, card.w - artW - 4, 13}, "重型武器 · 第四格", Amber, .76f);
+        r.text({card.x + artW, card.y + 1, card.w - artW - 4, 13}, "重武器 · 第四格", Amber, .76f);
         r.text({card.x + artW, card.y + 13, card.w - artW - 4, 17}, gunName(heavy), White, .9f);
         targets.push_back({card, [this] { loadoutPicker = 3; listOffset = 0; }});
     }
@@ -1027,7 +1031,8 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
             auto const entry = std::ranges::find_if(throwables, [&](auto const& item) { return str(item, "id") == id; });
             Rect const card{left.x + 5 + i * (gunCardW + 4), throwY, gunCardW, 30};
             r.interactiveCard(card);
-            if (entry != throwables.end()) drawThrowableArt({card.x + 3, card.y + 3, 24, 24}, str(*entry, "itemId"));
+            if (entry != throwables.end())
+                drawThrowablePreview(r, {card.x + 3, card.y + 3, 24, 24}, *entry, s.gunsmith, id);
             r.text({card.x + 29, card.y + 1, card.w - 31, 13}, i ? "投掷位 B" : "投掷位 A", Cyan, .72f);
             r.text({card.x + 29, card.y + 13, card.w - 31, 15}, entry == throwables.end() ? "未装备" :
                    std::format("{} ×{}", str(*entry, "displayName", id), count), White, .76f);
@@ -1039,7 +1044,7 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
                                                                                          : "可保存、复制或调整装备");
 
     auto const pickerW = (right.w - 10.f) * .25f;
-    constexpr std::array<std::string_view, 4> pickerLabels{"主武器", "副武器", "投掷物", "重型武器"};
+    constexpr std::array<std::string_view, 4> pickerLabels{"主武器", "副武器", "投掷物", "重武器"};
     for (int i = 0; i < 4; ++i)
         tabButton(r, {right.x + 5 + i * pickerW, right.y + 5, pickerW - 2, 19}, pickerLabels[i],
                   loadoutPicker == i, [this, i] { loadoutPicker = i; listOffset = 0; });
@@ -1127,9 +1132,9 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
              });
     } else {
         auto const heavyY = pickerY;
-        r.text({right.x + 5, heavyY, right.w - 10, 15}, allowHeavy ? "第四格 · 重型武器" : "管理员已关闭重型武器",
+        r.text({right.x + 5, heavyY, right.w - 10, 15}, allowHeavy ? "第四格 · 重武器" : "管理员已关闭重武器",
                allowHeavy ? Amber : Muted, .84f);
-        button(r, {right.x + 5, heavyY + 17, right.w - 10, 17}, "清空重型武器", [this] {
+        button(r, {right.x + 5, heavyY + 17, right.w - 10, 17}, "清空重武器", [this] {
             loadout["heavyGunId"] = "";
             gunsDirty = true;
         }, allowHeavy);
@@ -1140,7 +1145,7 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
                 std::ranges::none_of(heavyItems, [&](auto item) { return str(*item, "gunId") == id; }))
                 heavyItems.push_back(&weapon);
         }
-        if (heavyItems.empty()) r.text({right.x + 5, heavyY + 37, right.w - 10, 20}, "暂无可选重型武器", Muted);
+        if (heavyItems.empty()) r.text({right.x + 5, heavyY + 37, right.w - 10, 20}, "暂无可选重武器", Muted);
         rows(r, {right.x + 5, heavyY + 37, right.w - 10, std::max(0.f, right.y + right.h - heavyY - 42)},
              static_cast<int>(heavyItems.size()), 36, [&](int i, Rect row) {
                  auto const& weapon = *heavyItems[static_cast<std::size_t>(i)];
@@ -1359,6 +1364,10 @@ void drawPlayerAsset(UiRenderer& r, Rect b, Json const& item, Json const& gunsmi
     if (kind == "double_kill_points") fallback = "hud_boost_card.png";
     else if (kind == "reserve_ammo_boost") fallback = "hud_ammo_supply.png";
     else if (kind == "supply_voucher") fallback = "ui_shop_tag.png";
+    if (category == "throwable") {
+        drawThrowablePreview(r, b, item, gunsmith, id);
+        return;
+    }
     auto entity = productEntity(item, gunsmith, id);
     if (entity.empty() && category == "preset") {
         auto const& presets = list(gunsmith, "presets");
@@ -1370,22 +1379,29 @@ void drawPlayerAsset(UiRenderer& r, Rect b, Json const& item, Json const& gunsmi
 } // namespace
 
 void ClientUiHost::Impl::shop(UiRenderer& r, Rect a, ClientSnapshot const& s) {
-    float const w = a.w / 7.f;
-    for (std::size_t i = 0; i < categories.size(); ++i)
-        tabButton(r, {a.x + static_cast<float>(i) * w, a.y, w - 2, 18}, categoryLabels[i], shopCategory == static_cast<int>(i),
-                  [this, i] {
+    int const categoryColumns = std::clamp(static_cast<int>(a.w / 72.f), 3, static_cast<int>(categories.size()));
+    int const categoryRows = (static_cast<int>(categories.size()) + categoryColumns - 1) / categoryColumns;
+    float const categoryWidth = a.w / static_cast<float>(categoryColumns);
+    float const categoryHeight = static_cast<float>(categoryRows) * 18.f + 5.f;
+    for (std::size_t i = 0; i < categories.size(); ++i) {
+        auto const row = static_cast<int>(i) / categoryColumns;
+        auto const column = static_cast<int>(i) % categoryColumns;
+        tabButton(r, {a.x + static_cast<float>(column) * categoryWidth,
+                      a.y + static_cast<float>(row) * 18.f, categoryWidth - 2.f, 18.f},
+                  categoryLabels[i], shopCategory == static_cast<int>(i), [this, i] {
                       shopCategory = static_cast<int>(i);
                       listOffset = 0;
                   });
+    }
     auto const& wallet = field(s.inventory, "wallet");
     bool const inlineFilters = a.w >= 492.f;
     auto const searchW = inlineFilters ? a.w * .43f : a.w;
-    textBox(r, {a.x, a.y + 23.f, searchW, 19.f}, Input::Search, "搜索名称、口径或标签");
+    textBox(r, {a.x, a.y + categoryHeight, searchW, 19.f}, Input::Search, "搜索名称、口径或标签");
     static constexpr std::array ownershipLabels{"所有状态", "可购买", "已拥有"};
     static constexpr std::array orderLabels{"默认顺序", "价格升序", "价格降序"};
     static constexpr std::array currencyLabels{"全部币种", "击杀点", "竞技币"};
     auto const filterX = inlineFilters ? a.x + searchW + 4.f : a.x;
-    auto const filterY = a.y + (inlineFilters ? 23.f : 46.f);
+    auto const filterY = a.y + categoryHeight + (inlineFilters ? 0.f : 23.f);
     float const filterW = (a.x + a.w - filterX - 8.f) / 3.f;
     auto const select = [&](int column, std::string_view id, auto const& labels, int& state) {
         std::vector<DropdownOption> choices;

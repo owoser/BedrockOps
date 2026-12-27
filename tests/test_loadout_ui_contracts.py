@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import unittest
 
 
@@ -58,9 +59,50 @@ class LoadoutUiContracts(unittest.TestCase):
     def test_heavy_weapon_can_be_cleared_and_room_rules_gate_new_choices(self):
         page = PLAY[PLAY.index("void ClientUiHost::Impl::drawLoadoutPage"):PLAY.index(
             "void ClientUiHost::Impl::gunsmith")]
-        self.assertIn('"清空重型武器"', page)
+        self.assertIn('"清空重武器"', page)
         self.assertIn("allowHeavy", page)
         self.assertIn("allowThrows", page)
+
+    def test_shop_categories_and_artwork_contract(self):
+        host = (ROOT / "src-client/ui/ClientUiHost.cpp").read_text(encoding="utf-8-sig")
+        admin = (ROOT / "src-client/ui/Admin.inl").read_text(encoding="utf-8-sig")
+        self.assertIn('categories{"primary", "secondary", "heavy", "throwable", "melee"', host)
+        self.assertIn('category == "heavy" || category == "rpg"', host)
+        self.assertIn('if (entity.starts_with("bedrock_throw:") && r.artwork(box, entity)) return;', host)
+        self.assertIn('if (entity.starts_with(prefix)) return entity;', host)
+        self.assertIn('if (id.starts_with(prefix)) return std::string(id);', host)
+        self.assertIn('list(gunsmith, "throwables")', host)
+        self.assertIn('category == "throwable") drawThrowablePreview', host)
+        self.assertIn('category == "heavy" || type == "heavy") return 7', admin)
+        self.assertIn('category == "throwable" || type == "throwable") return 11', admin)
+        self.assertIn('adminArmoryCategory = adminCategory(*found);', admin)
+        self.assertNotIn("adminArmoryCategory = 11;", admin)
+        self.assertIn("drawThrowablePreview(r, box.inset(1.5f), item, gunsmith, itemId);", admin)
+        self.assertIn("drawThrowablePreview(r, thumb.inset(3), buyItem, s.gunsmith, id);", host)
+        self.assertIn("drawThrowablePreview(r, b, item, gunsmith, id);", PLAY)
+        self.assertIn("drawThrowablePreview(r, box, *item, s.gunsmith, id);", PLAY)
+        self.assertIn('if (id.starts_with("bedrock_throw:")) {', PLAY)
+        self.assertIn("drawThrowablePreview(r, box, id);", PLAY)
+        self.assertNotIn("icons.raw(itemId)", PLAY)
+
+    def test_heavy_weapon_visible_copy_uses_consistent_label(self):
+        sources = "\n".join(
+            (ROOT / f"src-client/ui/{name}").read_text(encoding="utf-8-sig")
+            for name in ("Play.inl", "Admin.inl", "AdminReserve.inl")
+        )
+        self.assertIn('pickerLabels{"主武器", "副武器", "投掷物", "重武器"}', sources)
+        self.assertIn('"允许重武器"', sources)
+        self.assertIn('"清空重武器"', sources)
+        self.assertNotIn("重型", sources)
+
+    def test_heavy_and_throwable_shop_translations_exist(self):
+        for locale, heavy, throwable in (
+            ("zh_CN", "重武器", "投掷物"),
+            ("en_US", "Heavy Weapons", "Throwables"),
+        ):
+            translations = json.loads((ROOT / f"resources/lang/{locale}.json").read_text(encoding="utf-8-sig"))
+            self.assertEqual(translations["ui.shop.category.heavy"], heavy)
+            self.assertEqual(translations["ui.shop.category.throwable"], throwable)
 
 
 if __name__ == "__main__":

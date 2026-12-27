@@ -1,18 +1,19 @@
 // Included after ClientUiHost::Impl, in the same namespace as ClientUiHost.cpp.
 namespace {
-constexpr std::array<std::string_view, 14> adminCategories{"全部分类", "步枪", "冲锋枪", "狙击枪", "机枪",
+constexpr std::array<std::string_view, 15> adminCategories{"全部分类", "步枪", "冲锋枪", "狙击枪", "机枪",
                                                            "霰弹枪",   "手枪", "重武器", "配件",   "近战",
-                                                           "战术",     "套装", "补给",   "其他"};
-constexpr std::array<std::string_view, 14> adminCategoryIcons{"ui_supply_crate.png",
+                                                           "战术",     "投掷物", "套装", "补给",   "其他"};
+constexpr std::array<std::string_view, 15> adminCategoryIcons{"ui_supply_crate.png",
                                                               "weapon_rifle.png",
                                                               "weapon_smg.png",
                                                               "weapon_sniper.png",
                                                               "weapon_lmg.png",
                                                               "weapon_shotgun.png",
                                                               "weapon_pistol.png",
-                                                              "hud_preset_kit.png",
+                                                              "weapon_lmg.png",
                                                               "slot_scope.png",
                                                               "weapon_melee.png",
+                                                              "weapon_tactical_grenade.png",
                                                               "weapon_tactical_grenade.png",
                                                               "hud_preset_kit.png",
                                                               "ui_supply_crate.png",
@@ -31,18 +32,25 @@ std::string_view adminRoomState(std::string_view state) {
 
 int adminCategory(Json const& item) {
     auto const category = str(item, "category"), type = str(item, "targetType");
-    if (category == "supply" || type == "supply") return 12;
-    if (category == "preset" || type == "preset") return 11;
+    if (category == "heavy" || type == "heavy") return 7;
+    if (category == "throwable" || type == "throwable") return 11;
+    if (category == "supply" || type == "supply") return 13;
+    if (category == "preset" || type == "preset") return 12;
     if (category == "melee") return 9;
     if (category == "tactical") return 10;
     if (category == "attachment") return 8;
     auto const n = weaponCategory(item, str(item, "taczEntityId"));
-    return n >= 1 && n <= 7 ? n : 13;
+    return n >= 1 && n <= 7 ? n : 14;
 }
 
-void drawAdminItemArt(UiRenderer& r, Rect box, Json const& item, Json const& gunsmith = {}) {
+void drawAdminItemArt(UiRenderer& r, Rect box, Json const& item, Json const& gunsmith) {
     auto const category = static_cast<std::size_t>(adminCategory(item));
-    auto const entity = productEntity(item, gunsmith, str(item, "itemId", str(item, "id")));
+    auto const itemId = str(item, "itemId", str(item, "id"));
+    if (adminCategory(item) == 11) {
+        drawThrowablePreview(r, box.inset(1.5f), item, gunsmith, itemId);
+        return;
+    }
+    auto const entity = productEntity(item, gunsmith, itemId);
     r.fill(box, Back);
     drawTaczPreview(r, box.inset(1.5f), entity, category == 8, adminCategoryIcons[category]);
 }
@@ -878,7 +886,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             } else if (i == 6 || i == 7) {
                 bool const throwable = i == 6;
                 auto const key = throwable ? "throwablesMode" : "heavyWeaponsMode";
-                auto const label = throwable ? "投掷物规则" : "重型武器规则";
+                auto const label = throwable ? "投掷物规则" : "重武器规则";
                 auto const capKey = throwable ? "allowThrowables" : "allowHeavyWeapons";
                 auto const value = integer(draftRules, key, -1);
                 bool const serverAllows = boolean(taczDefaults, capKey, true);
@@ -889,7 +897,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             } else if (i == 8 || i == 9) {
                 bool const throwable = i == 8;
                 auto const key = throwable ? "throwableCount" : "heavyReserveMagazines";
-                auto const label = throwable ? "每投掷位数量" : "重型备弹弹匣";
+                auto const label = throwable ? "每投掷位数量" : "重武器备弹弹匣";
                 int const cap = throwable ? throwableCap : heavyCap;
                 int const raw = integer(draftRules, key, -1);
                 int const value = raw < 0 ? cap : std::min(raw, cap);
@@ -1207,7 +1215,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                 std::format("禁炸 {} · 禁碎 {} · 备弹 {}/{}", onOff(boolean(c, "blockExplosiveTerrainDamage")),
                             onOff(boolean(c, "blockBulletGlassBreak")), primaryMags, secondaryMags);
             auto const& tacz = field(c, "tacz");
-            auto const tactical = std::format("投掷物 {} · 重型 {} · 每位 {} 枚", onOff(boolean(tacz,"allowThrowables",true)),
+            auto const tactical = std::format("投掷物 {} · 重武器 {} · 每位 {} 枚", onOff(boolean(tacz,"allowThrowables",true)),
                                               onOff(boolean(tacz,"allowHeavyWeapons",true)), integer(tacz,"throwableCount",2));
             if (compact && i == 1) {
                 textLine(1.f, b.w - 10.f, toggles);
@@ -1333,7 +1341,7 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                     adminTabOffsets[static_cast<std::size_t>(adminTab)] = listOffset;
                     adminTab = AdminTab::Armory;
                     listOffset = adminDetailOffset = 0;
-                    adminArmoryCategory = 11;
+                    adminArmoryCategory = adminCategory(*found);
                     adminSearch = id;
                     adminSelectedProduct = adminProductKey(*found);
                     adminStockFilter =

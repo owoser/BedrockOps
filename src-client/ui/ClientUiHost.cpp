@@ -98,9 +98,10 @@ constexpr std::array<std::string_view, 4> modes{"tdm", "dom", "snd", "ffa"};
 constexpr std::array<std::string_view, 4> modeLabels{"团队死斗", "据点争夺", "爆破模式", "个人死斗"};
 constexpr std::array<std::string_view, 6> slots{"scope", "muzzle", "grip", "stock", "extended_mag", "laser"};
 constexpr std::array<std::string_view, 6> slotLabels{"瞄具", "枪口", "握把", "枪托", "弹匣", "激光"};
-constexpr std::array<std::string_view, 7> categories{"primary",    "secondary", "melee", "tactical",
-                                                     "attachment", "preset",    "supply"};
-constexpr std::array<std::string_view, 7> categoryLabels{"主武器", "副武器", "近战", "战术", "配件", "预设", "补给"};
+constexpr std::array<std::string_view, 9> categories{"primary", "secondary", "heavy", "throwable", "melee",
+                                                     "tactical", "attachment", "preset", "supply"};
+constexpr std::array<std::string_view, 9> categoryLabels{"主武器", "副武器", "重武器", "投掷物", "近战",
+                                                         "战术", "配件", "预设", "补给"};
 std::atomic<ClientUiHost*> textHost{};
 std::atomic<bool> blockMouseGrab{false};
 
@@ -131,9 +132,9 @@ std::string formatAmount(std::int64_t amount) {
     }
     return digits;
 }
-constexpr std::array<std::string_view, 7> iconsByCategory{
-    "weapon_rifle.png", "weapon_pistol.png", "weapon_melee.png", "weapon_tactical_grenade.png",
-    "slot_scope.png", "hud_preset_kit.png", "ui_supply_crate.png"};
+constexpr std::array<std::string_view, 9> iconsByCategory{
+    "weapon_rifle.png", "weapon_pistol.png", "weapon_lmg.png", "weapon_tactical_grenade.png", "weapon_melee.png",
+    "weapon_tactical_grenade.png", "slot_scope.png", "hud_preset_kit.png", "ui_supply_crate.png"};
 
 std::string_view categoryIcon(std::string_view category, std::string_view fallback) {
     auto const found = std::ranges::find(categories, category);
@@ -162,6 +163,30 @@ void drawTaczPreview(UiRenderer& r, Rect box, std::string_view id, bool part, st
     auto const texture = part ? gateway.resolveAttachmentTexturePath(id) : gateway.resolveGunTexturePath(id);
     if (!part && r.colorGunImage(box, texture)) return;
     if (!r.imageFile(box, texture)) r.icon(box, fallback, Cyan, "+", true);
+}
+
+std::string throwableEntity(Json const& item, Json const& gunsmith, std::string_view id) {
+    constexpr std::string_view prefix{"bedrock_throw:"};
+    if (id.starts_with(prefix)) return std::string(id);
+    auto entity = productEntity(item, gunsmith, id);
+    if (entity.starts_with(prefix)) return entity;
+    for (auto const& entry : list(gunsmith, "throwables")) {
+        if (str(entry, "id") != id && str(entry, "itemId") != id) continue;
+        entity = str(entry, "taczEntityId");
+        if (entity.empty()) entity = str(entry, "itemId");
+        if (entity.starts_with(prefix)) return entity;
+    }
+    return {};
+}
+
+void drawThrowablePreview(UiRenderer& r, Rect box, std::string_view entity) {
+    if (entity.starts_with("bedrock_throw:") && r.artwork(box, entity)) return;
+    r.icon(box, "weapon_tactical_grenade.png", White, "+", true);
+}
+
+void drawThrowablePreview(UiRenderer& r, Rect box, Json const& item, Json const& gunsmith, std::string_view id) {
+    auto const entity = throwableEntity(item, gunsmith, id);
+    drawThrowablePreview(r, box, entity);
 }
 
 std::string_view currencyLabel(std::string_view currency) {
@@ -193,7 +218,7 @@ constexpr int attachmentCategory = 8, otherWeaponCategory = 9;
 
 int weaponCategory(Json const& entry, std::string_view entityId) {
     auto const category = str(entry, "category");
-    if (category == "rpg") return 7;
+    if (category == "heavy" || category == "rpg") return 7;
     if (category == "attachment") return attachmentCategory;
     if (category == "melee" || category == "tactical") return otherWeaponCategory;
     auto type = str(entry, "weaponType");
@@ -1559,8 +1584,9 @@ void ClientUiHost::Impl::drawDialog(UiRenderer& r, ClientSnapshot const& s) {
         auto const category = str(buyItem, "category");
         Rect const thumb{x + 10, y + 28, 63, 30};
         r.drawCard(thumb);
-        drawTaczPreview(r, thumb.inset(3), entity.empty() ? id : entity, category == "attachment",
-                        categoryIcon(category, "ui_supply_crate.png"));
+        if (category == "throwable") drawThrowablePreview(r, thumb.inset(3), buyItem, s.gunsmith, id);
+        else drawTaczPreview(r, thumb.inset(3), entity.empty() ? id : entity, category == "attachment",
+                             categoryIcon(category, "ui_supply_crate.png"));
         r.text({x + 80, y + 28, w - 90, 30}, name + "   ×1", White, 1.05f);
         r.icon({x + 10, y + 63, 15, 15}, currencyIcon(currency), Amber, "+", true);
         r.money({x + 30, y + 59, w - 40, 21},

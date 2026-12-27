@@ -105,7 +105,7 @@ void ClientUiHost::Impl::drawReserve(UiRenderer& r, Rect a, ClientSnapshot const
     a.h -= 21.f;
     auto const warning = !allowed                    ? "正在等待服务器确认…"
                          : stale                     ? "配置已变化 · 请重新读取"
-                         : !valid                    ? "枪械倍率须为 1–32，投掷物与重型补给为 0–8"
+                         : !valid                    ? "枪械倍率须为 1–32，投掷物与重武器补给为 0–8"
                                                      : "全服生效 · 含双投掷位各自补给数量与击杀/重生补充";
     if (a.h >= 40.f) {
         r.text({a.x, a.y, a.w, 14.f}, warning, stale || !allowed || !valid ? Amber : Muted, .84f);
@@ -116,7 +116,7 @@ void ClientUiHost::Impl::drawReserve(UiRenderer& r, Rect a, ClientSnapshot const
         if (i < 4) {
             if (i >= 2) {
                 bool const throwable = i == 2;
-                auto const label = throwable ? "允许投掷物" : "允许重型武器";
+                auto const label = throwable ? "允许投掷物" : "允许重武器";
                 bool const value = throwable ? reserveAllowThrowables : reserveAllowHeavy;
                 r.text({row.x, row.y, row.w - 72.f, row.h}, label, White, .9f);
                 button(r, {row.x + row.w - 68.f, row.y, 68.f, row.h}, value ? "开启" : "关闭",
@@ -143,7 +143,7 @@ void ClientUiHost::Impl::drawReserve(UiRenderer& r, Rect a, ClientSnapshot const
         } else if (i == 4 || i == 5) {
             bool const throwable = i == 4;
             int const value = throwable ? reserveDraftThrowables : reserveDraftHeavy;
-            auto const label = throwable ? "每投掷位补给数（0–8）" : "重型储备弹匣（0–8）";
+            auto const label = throwable ? "每投掷位补给数（0–8）" : "重武器储备弹匣（0–8）";
             r.text({row.x, row.y, row.w - 74.f, row.h}, label, White, .86f);
             button(r, {row.x + row.w - 72.f, row.y, 22.f, row.h}, "−", [this, throwable, value] {
                 auto& target = throwable ? reserveDraftThrowables : reserveDraftHeavy;
@@ -157,8 +157,8 @@ void ClientUiHost::Impl::drawReserve(UiRenderer& r, Rect a, ClientSnapshot const
         } else if (i >= 6) {
             bool* value = i == 6 ? &reserveThrowableRespawn : i == 7 ? &reserveHeavyRespawn
                             : i == 8 ? &reserveThrowableKill : &reserveHeavyKill;
-            std::string_view label = i == 6 ? "投掷物重生补满" : i == 7 ? "重型武器重生补充"
-                                     : i == 8 ? "投掷物击杀补充" : "重型武器击杀补充";
+            std::string_view label = i == 6 ? "投掷物重生补满" : i == 7 ? "重武器重生补充"
+                                     : i == 8 ? "投掷物击杀补充" : "重武器击杀补充";
             r.text({row.x, row.y, row.w - 72.f, row.h}, label, White, .86f);
             button(r, {row.x + row.w - 68.f, row.y, 68.f, row.h}, *value ? "开启" : "关闭",
                    [value] { *value = !*value; }, editable, *value ? Green : Muted);
