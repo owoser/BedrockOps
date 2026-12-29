@@ -1,4 +1,5 @@
 #include "ui/ClientUiHost.h"
+#include "hud/ThrowableHudModel.h"
 
 #include "AppearanceSettings.h"
 #include "BotSettings.h"
@@ -9,6 +10,7 @@
 #include "ui/CoverView.h"
 #include "ui/Dropdown.h"
 #include "ui/JsonView.h"
+#include "ui/LoadoutPreview.h"
 #include "ui/TextEdit.h"
 #include "ui/TransientFeedback.h"
 #include "ui/UiRenderer.h"
@@ -1827,7 +1829,23 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
             // Fullscreen companion pages are opaque. Any opt-in HUD summary is painted
             // in the shell header, not behind the controls. The scoreboard shortcut still shows full scores.
             framePrefs.overlayWithModal = false;
-            hud.draw(frame, s, framePrefs, visible && !scoreboardOverModal, tab, shortcuts.name(Shortcuts::Throwable));
+            auto const& throwableHud = data::field(s.hud.objective, "throwables");
+            auto const activeId = data::str(throwableHud, "activeId");
+            auto const otherId = data::str(throwableHud, "otherId");
+            auto const counts = hud::throwableHudCounts(activeId, data::integer(throwableHud, "count"),
+                                                        otherId, data::integer(throwableHud, "otherCount"));
+            bool const deploying = roundDeployment(s);
+            bool const needsHeldThrowable = !visible && !tab && s.accepted && s.hudActive &&
+                !s.hud.spectator && s.hud.phase == net::HudPhase::InGame && counts.current > 0 &&
+                !activeId.empty() && !deployLocked && !deploying;
+            auto const* localPlayer = needsHeldThrowable ? ci->getLocalPlayer() : nullptr;
+            std::string heldItemId;
+            if (localPlayer) {
+                auto const& heldItem = localPlayer->getSelectedItem();
+                if (!heldItem.isNull()) heldItemId = heldItem.getTypeName();
+            }
+            hud.draw(frame, s, framePrefs, visible && !scoreboardOverModal, tab,
+                     shortcuts.name(Shortcuts::Throwable), heldItemId, deployLocked, deploying);
         }
     }
     targets.clear();

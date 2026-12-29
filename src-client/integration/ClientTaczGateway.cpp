@@ -235,6 +235,7 @@ std::string_view iconForCategory(std::string_view category) {
     if (category == "shotgun") return "weapon_shotgun.png";
     if (category == "mg" || category == "lmg") return "weapon_lmg.png";
     if (category == "pistol") return "weapon_pistol.png";
+    if (category == "rpg") return "kill_explosion.png";
     if (category == "melee" || category == "knife") return "weapon_melee.png";
     return "weapon_rifle.png";
 }
@@ -338,6 +339,9 @@ std::string_view ClientTaczGateway::classifyWeaponIcon(std::string_view gunId) c
     // CommonGunIndexView now copies full GunData. Do not copy it per icon/frame;
     // presentation is optional and already uses a bounded local index cache.
     if (auto const type = classifyWeaponType(gunId); !type.empty()) return iconForCategory(type);
+    if (gunId.find("rpg") != std::string_view::npos || gunId.find("m320") != std::string_view::npos ||
+        gunId.find("grenade_launcher") != std::string_view::npos)
+        return "kill_explosion.png";
     if (gunId.find("knife") != std::string_view::npos || gunId.find("melee") != std::string_view::npos ||
         gunId.ends_with("_sword"))
         return "weapon_melee.png";

@@ -419,6 +419,11 @@ bool UiRenderer::artwork(Rect r, std::string_view name, bool cover) {
     auto const file = std::filesystem::path(std::u8string(raw.begin(), raw.end()));
     return image(r, file, {1, 1, 1}, !cover, cover);
 }
+bool UiRenderer::silhouetteArtwork(Rect r, std::string_view name, Color tint) {
+    auto const raw = mIcons.raw(name);
+    if (raw.empty()) return false;
+    return silhouetteImageFile(r, std::filesystem::path(std::u8string(raw.begin(), raw.end())), tint);
+}
 bool UiRenderer::coverImage(Rect r, std::filesystem::path const& path, Point size, bool crop, float zoom) {
     if (!std::isfinite(size.x) || !std::isfinite(size.y) || size.x <= 0 || size.y <= 0) return false;
     return image(r, path, {1, 1, 1}, !crop, crop, size, zoom);

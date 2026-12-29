@@ -81,6 +81,7 @@ class UiRenderer {
     bool coverImage(Rect, std::filesystem::path const&, Point imageSize, bool crop, float zoom = 1.f);
     void verticalShade(Rect, Color color, float startAlpha, float endAlpha);
     bool artwork(Rect r, std::string_view name, bool cover = false);
+    bool silhouetteArtwork(Rect r, std::string_view name, Color tint = White);
     struct Interaction {
         Point over{}, down{};
         float hoverMs = 0, press = 0;

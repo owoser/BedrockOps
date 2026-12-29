@@ -43,6 +43,50 @@ class LoadoutUiContracts(unittest.TestCase):
         self.assertIn('loadout[gunKey] = id', page)
         self.assertIn('loadout[partsKey] = Json::array()', page)
 
+    def test_waiting_and_deployment_previews_render_all_five_slots(self):
+        preview = PLAY[PLAY.index("void ClientUiHost::Impl::drawWaitingLoadout"):
+                       PLAY.index("void ClientUiHost::Impl::deployment")]
+        for slot in ('"primaryGunId"', '"secondaryGunId"', '"tacticalId"',
+                     '"tacticalId2"', '"heavyGunId"'):
+            self.assertIn(slot, preview)
+        self.assertIn('loadout_preview::layout({a.x, a.y, a.w, previewH}, deploy)', preview)
+        helper = (ROOT / "src-client/ui/LoadoutPreview.h").read_text(encoding="utf-8-sig")
+        self.assertIn('inline FiveSlots layout(Rect area, bool deployment)', helper)
+        self.assertIn('drawGun(0, slots.primary)', preview)
+        self.assertIn('drawThrow(0, slots.throwableA)', preview)
+        self.assertIn('str(v, "id") == id || str(v, "itemId") == id', preview)
+        self.assertIn('str(v, "taczEntityId") == id', preview)
+        self.assertIn('integer(s.gunsmith, "throwableCount", 2)', preview)
+        self.assertIn('count == 0 ? "×0"', helper)
+        self.assertIn('id.empty() ? -1 : count', preview)
+        self.assertIn('"未装备"', helper)
+        self.assertIn('"本房禁用"', preview)
+        self.assertIn('!boolean(*entry, "unlocked", true)', preview)
+        self.assertIn('preset != presets.end()', preview)
+        self.assertIn('(isPreset || (entry != weapons.end() && boolean(*entry, "unlocked", true)))', preview)
+        self.assertIn('(selectedPreset || (heavy != weapons.end() && boolean(*heavy, "unlocked", true)))', preview)
+        self.assertIn('auto const& throwables = list(s.gunsmith, "throwables")', preview)
+        self.assertNotIn('"locked"', preview)
+        self.assertNotIn('"primaryAvailable"', preview)
+        self.assertIn('attachments(kit, i == 0 ? "primaryAttachments" : "secondaryAttachments")', preview)
+        self.assertIn('"ui_lock.png"', helper)
+        self.assertIn('loadoutPage = true', preview)
+        self.assertIn('selectedLoadoutSlot(latest->waiting)', preview)
+        self.assertIn('gunsDirty && loadout.is_object()', preview)
+        self.assertIn('slot = previewSlot', preview)
+        self.assertIn('请先保存或放弃草稿', preview)
+        self.assertNotIn('openWaitingGunsmith(*latest)', preview)
+        self.assertIn('throwableEntity(itemView, s.gunsmith, id)', preview)
+        self.assertIn('if (b.w < 24.f || b.h < 24.f)', helper)
+        self.assertIn('gateway.resolveDisplayName(id', preview)
+        self.assertIn('count == 0 ? "×0" : "×" + std::to_string(count)', helper)
+        self.assertIn('b.w >= 84.f && b.h >= 16.f', helper)
+        self.assertIn('float const labelW = std::max(1.f, tw - lockW - countW)', helper)
+        self.assertIn('r.text({tx, b.y + 14.f, std::max(1.f, tw - lockW)', helper)
+        self.assertIn('"打开战备调整装备"', preview)
+        self.assertIn('r.fill({x, b.y + 1.f, std::min(4.f, b.x + b.w - 4.f - x), 1.f}, Muted)', helper)
+        self.assertEqual(preview.count('drawGun(0, slots.primary)'), 1)
+
     def test_gunsmith_only_lists_compatible_attachments(self):
         smith = PLAY[PLAY.index("void ClientUiHost::Impl::gunsmith"):PLAY.index("namespace {\nvoid drawPlayerAsset")]
         self.assertIn('"搜索白名单配件"', smith)

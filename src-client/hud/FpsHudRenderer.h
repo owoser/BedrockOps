@@ -31,7 +31,8 @@ class FpsHudRenderer {
   public:
     void reset();
     void draw(ui::UiRenderer&, ClientSnapshot const&, HudPreferences const&, bool modal, bool scoreboardHeld,
-              std::string_view throwableKey = "3");
+              std::string_view throwableKey = "3", std::string_view heldItemId = {},
+              bool respawnLocked = false, bool roundDeployment = false);
     void drawInspect(ui::UiRenderer&, std::string_view gunName, bool allowModify, std::string_view returnKey) const;
 
   private:
@@ -61,6 +62,8 @@ class FpsHudRenderer {
     float mFps = 0;
     float mFeedFrom = 0, mFeedTarget = -1;
     ClientClock::time_point mFeedMoved{};
+    ClientClock::time_point mThrowableShown{};
+    std::string mThrowableId;
     FfaHudState mFfa;
     void drawTop(ui::UiRenderer&, HudSnapshot const&, HudPreferences const&, ClientClock::time_point);
     void drawFfaTop(ui::UiRenderer&, HudSnapshot const&, HudPreferences const&, ClientClock::time_point);

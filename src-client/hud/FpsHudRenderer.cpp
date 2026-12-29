@@ -1,4 +1,6 @@
 #include "hud/FpsHudRenderer.h"
+#include "hud/CombatFeedLayout.h"
+#include "hud/ThrowableHudModel.h"
 
 #include "integration/ClientTaczGateway.h"
 #include "ui/JsonView.h"
@@ -352,9 +354,14 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
     auto name = [](bool bot, std::string const& player) { return (bot ? "[机器人] " : "") + player; };
     if (freeWidth < w && std::any_of(s.feed.begin(), s.feed.end(), [&](auto const& item) {
             if (now - item.received >= 5s) return false;
-            return r.textWidth(name(item.killerBot, item.killer), .79f, 15) +
-                   r.textWidth(name(item.victimBot, item.victim), .79f, 15) +
-                   (item.headshot || item.wallbang ? 46.f : 31.f) > freeWidth;
+            auto const& gateway = ClientTaczGateway::getInstance();
+            auto const type = gateway.classifyWeaponType(item.gunId);
+            float const scale = hud::combatFeedIconScale(item.gunId, type);
+            auto const row = hud::combatFeedLayout(
+                w, std::min(23.f, std::max(9.f, w * .14f)), scale, item.headshot || item.wallbang,
+                r.textWidth(name(item.killerBot, item.killer), .79f, 15),
+                r.textWidth(name(item.victimBot, item.victim), .79f, 15));
+            return row.requiredWidth > freeWidth;
         })) {
         float bottom = ffa ? 71.f : 48.f;
         if (!ffa && (s.hud.mode == net::HudMode::Domination || s.hud.mode == net::HudMode::SearchDestroy)) bottom += 18;
@@ -391,30 +398,41 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
         auto const killer = (item.killerBot ? "[机器人] " : "") + item.killer;
         auto const victim = (item.victimBot ? "[机器人] " : "") + item.victim;
         bool const mark = item.headshot || item.wallbang;
-        float const space = w - (mark ? 42.f : 27.f);
-        float const killerWidth = r.textWidth(killer, .79f, 15) + 2;
-        float const victimWidth =
-            std::min(r.textWidth(victim, .79f, 15) + 2, space - std::min(space * .5f, killerWidth));
+        auto const& gateway = ClientTaczGateway::getInstance();
+        bool const throwable = item.gunId.starts_with("bedrock_throw:");
+        auto const weaponType = throwable ? std::string{} : gateway.classifyWeaponType(item.gunId);
+        bool const pistol = weaponType == "pistol";
+        float const requestedScale = hud::combatFeedIconScale(item.gunId, weaponType);
+        auto const row = hud::combatFeedLayout(w, std::min(23.f, std::max(9.f, w * .14f)), requestedScale,
+                                               mark, r.textWidth(killer, .79f, 15),
+                                               r.textWidth(victim, .79f, 15));
+        float const iconSide = row.iconSide;
+        float const markSide = row.markSide;
+        float const gap = row.gap;
+        float const killerWidth = row.killerWidth;
+        float const victimWidth = row.victimWidth;
         float const vx = right - victimWidth;
-        float const gun = vx - (mark ? 40.f : 25.f);
-        shadowLabel(r, {gun - 2 - space + victimWidth, y, space - victimWidth, 15}, killer,
+        float const markX = vx - gap - markSide;
+        float const gun = markX - (mark ? gap : 0.f) - iconSide;
+        shadowLabel(r, {gun - gap - killerWidth, y, killerWidth, 15}, killer,
                     faded(leftColor, a), .79f, Align::Right);
         auto const icon = [&](float x, float size, std::string_view file, Color color, std::string_view fallback) {
             auto const top = y + (15 - size) * .5f;
             r.icon({x + 1, top + 1, size, size}, file, {0, 0, 0, .7f * a}, fallback, true);
             r.icon({x, top, size, size}, file, faded(color, a), fallback, true);
         };
-        if (item.gunId.starts_with("bedrock_throw:")) {
-            icon(gun, 23, "weapon_tactical_grenade.png", White, "x");
+        if (throwable) {
+            icon(gun, iconSide, "weapon_tactical_grenade.png", White, "x");
         } else {
-            auto const& gateway = ClientTaczGateway::getInstance();
             auto const texture = gateway.resolveGunTexturePath(item.gunId);
-            auto const top = y - 4.f;
-            bool const drawn = r.silhouetteImageFile({gun, top, 23.f, 23.f}, texture, faded(White, a));
-            if (!drawn) icon(gun, 23, gateway.classifyWeaponIcon(item.gunId), White, "x");
+            Rect const box{gun, y + (15.f - iconSide) * .5f, iconSide, iconSide};
+            bool const drawn = r.silhouetteImageFile(box, texture, faded(White, a));
+            if (!drawn) {
+                icon(gun, iconSide, gateway.classifyWeaponIcon(item.gunId), White, pistol ? "P" : "x");
+            }
         }
         if (mark)
-            icon(vx - 15, 13, item.headshot ? "kill_headshot.png" : "kill_wallbang.png", Amber,
+            icon(markX, markSide, item.headshot ? "kill_headshot.png" : "kill_wallbang.png", Amber,
                  item.headshot ? "H" : "W");
         shadowLabel(r, {vx, y, victimWidth, 15}, victim, faded(rightColor, a), .79f, Align::Right);
         y += 17 * (p.motion ? 1 - smooth((t - 4.805f) / .195f) : 1.f);
@@ -895,7 +913,8 @@ void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bo
     r.text({x + leftW + 5, y, keyW, h}, keys, Cyan, 1.f, Align::Right);
 }
 void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPreferences const& p, bool modal,
-                          bool scoreboardHeld, std::string_view throwableKey) {
+                          bool scoreboardHeld, std::string_view throwableKey, std::string_view heldItemId,
+                          bool respawnLocked, bool roundDeployment) {
     auto const now = ClientClock::now();
     auto const dt = std::chrono::duration<float>(now - mLastFrame).count();
     mLastFrame = now;
@@ -933,20 +952,48 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
     auto const& throwableHud = data::field(s.hud.objective, "throwables");
     auto const activeThrowable = data::str(throwableHud, "active");
     auto const otherThrowable = data::str(throwableHud, "other");
-    if (!modal && !scoreboardHeld && !s.hud.spectator && s.hud.phase == net::HudPhase::InGame &&
-        throwableHud.is_object() && (!activeThrowable.empty() || !otherThrowable.empty())) {
-        float const width = std::min(205.f, std::max(124.f, r.width * .22f));
-        float const x = r.width - width - 8.f;
-        float const y = r.height - 48.f;
-        Rect const panel{x, y, width, 39.f};
-        r.drawPanel(panel, Cyan);
-        r.icon({x + 5.f, y + 5.f, 15.f, 15.f}, "weapon_tactical_grenade.png", Cyan, "G", true);
-        r.text({x + 23.f, y + 2.f, width - 28.f, 16.f},
-               std::format("{}  ×{}", activeThrowable.empty() ? "空" : activeThrowable,
-                           data::integer(throwableHud, "count")), White, .82f);
-        r.text({x + 5.f, y + 18.f, width - 10.f, 13.f},
-               std::format("备用 {}  ×{}   {} 切换", otherThrowable.empty() ? "空" : otherThrowable,
-                           data::integer(throwableHud, "otherCount"), throwableKey), Cyan, .76f);
+    auto const activeId = data::str(throwableHud, "activeId");
+    auto const otherId = data::str(throwableHud, "otherId");
+    auto const activeCount = data::integer(throwableHud, "count");
+    auto const otherCount = data::integer(throwableHud, "otherCount");
+    auto const counts = hud::throwableHudCounts(activeId, activeCount, otherId, otherCount);
+    bool const showThrowable = throwableHud.is_object() &&
+        hud::shouldShowThrowableHud(s.hud.phase == net::HudPhase::InGame, s.hud.spectator,
+                                    respawnLocked, roundDeployment, modal, scoreboardHeld,
+                                    activeId, heldItemId, counts);
+    if (showThrowable) {
+        if (mThrowableId != activeId) {
+            mThrowableId = activeId;
+            mThrowableShown = now;
+        }
+        int const count = counts.current;
+        auto const currentName = activeThrowable.empty() ? activeId : activeThrowable;
+        auto const otherName = otherThrowable.empty() ? otherId : otherThrowable;
+        int const reserveCount = counts.reserve;
+        float const fade = p.motion ? std::clamp(std::chrono::duration<float>(now - mThrowableShown).count() / .12f, 0.f, 1.f) : 1.f;
+        float const slide = (1.f - fade) * 5.f;
+        bool const hasReserve = reserveCount > 0 && !otherId.empty();
+        float const x = r.width - 160.f + slide;
+        float const y = r.height - 52.f - 12.f + slide;
+        Rect const iconBox{x, y + 12.f, 28.f, 28.f};
+        if (!r.silhouetteArtwork(iconBox, activeId, faded(White, fade)))
+            r.icon(iconBox, "weapon_tactical_grenade.png", faded(White, fade), "G", true);
+        r.text({x + 32.f, y, 126.f, 12.f}, currentName, faded(Color{.77f, .80f, .83f}, fade), .72f);
+        auto const currentText = std::to_string(count), reserveText = std::to_string(reserveCount);
+        float const currentWidth = r.textWidth(currentText, 1.22f, 26.f);
+        float const slashWidth = r.textWidth("/", .92f, 24.f);
+        float const reserveWidth = r.textWidth(reserveText, .86f, 20.f);
+        float const numberX = x + 32.f;
+        r.text({numberX, y + 12.f, currentWidth + 1.f, 26.f}, currentText, faded(White, fade), 1.22f);
+        r.text({numberX + currentWidth + 1.f, y + 12.f, slashWidth + 1.f, 24.f}, "/",
+               faded(Color{.68f, .71f, .74f}, fade), .92f);
+        r.text({numberX + currentWidth + slashWidth + 2.f, y + 14.f, reserveWidth + 1.f, 20.f}, reserveText,
+               faded(Color{.68f, .71f, .74f}, fade), .86f);
+        if (hasReserve)
+            r.text({x + 32.f, y + 37.f, 126.f, 13.f}, std::format("{} [{}]", otherName, throwableKey),
+                   faded(Color{.68f, .71f, .74f}, fade), .68f);
+    } else {
+        mThrowableId.clear();
     }
     float const targetY = p.pingRight ? metricsBottom + 9 : 9.f;
     auto feedY = [&] {
