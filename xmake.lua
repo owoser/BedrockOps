@@ -3,7 +3,7 @@ add_rules("mode.debug", "mode.release")
 local targetType = "client"
 local llVersion = "26.60.14"
 local taczVersionRange = ">=1.2.0-beta.3 <2.0.0"
-local bedrockThrowVersionRange = ">=1.0.1 <2.0.0"
+local bedrockThrowVersionRange = ">=1.0.2 <2.0.0"
 
 if is_plat("windows") then
     set_toolchains("clang-cl")

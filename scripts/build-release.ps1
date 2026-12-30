@@ -13,7 +13,7 @@ $versionPath = Join-Path $root 'version.json'
 $lipPath = Join-Path $root 'lip.toml'
 $release = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
 $taczRange = '>=1.2.0-beta.3 <2.0.0'
-$bedrockThrowRange = '>=1.0.1 <2.0.0'
+$bedrockThrowRange = '>=1.0.2 <2.0.0'
 
 $parts = $release.leviLaminaVersion -split '\.'
 if ($parts.Count -ne 3 -or $release.leviLaminaVersion -notmatch '^\d+\.\d+\.\d+$' -or

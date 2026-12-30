@@ -6,13 +6,13 @@
 #include <string>
 
 namespace gamemod_tacz {
-// The custom 1.0.0 and public 1.0.1 export the same Match ABI. Check the
-// package separately and compare the actual loaded versions at BO login.
+// Require the public 1.0.2 release line and compare the actual loaded versions
+// at BO login. The dependency manifest separately enforces package presence.
 inline std::string compatibleThrowVersion() {
     auto mod = ll::mod::ModManagerRegistry::getInstance().getMod("BedrockThrow");
     if (!mod || !mod->getManifest().version) return {};
     auto const& version = *mod->getManifest().version;
-    static ll::data::VersionRequirement const supported{">=1.0.1 <2.0.0"};
+    static ll::data::VersionRequirement const supported{">=1.0.2 <2.0.0"};
     return supported.matches(version) ? version.to_string() : std::string{};
 }
 } // namespace gamemod_tacz

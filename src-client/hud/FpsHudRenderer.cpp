@@ -962,38 +962,45 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
                                     respawnLocked, roundDeployment, modal, scoreboardHeld,
                                     activeId, heldItemId, counts);
     if (showThrowable) {
-        if (mThrowableId != activeId) {
+        if (mThrowableId != activeId || mThrowableOtherId != otherId) {
             mThrowableId = activeId;
+            mThrowableOtherId = otherId;
             mThrowableShown = now;
         }
         int const count = counts.current;
         auto const currentName = activeThrowable.empty() ? activeId : activeThrowable;
         auto const otherName = otherThrowable.empty() ? otherId : otherThrowable;
-        int const reserveCount = counts.reserve;
         float const fade = p.motion ? std::clamp(std::chrono::duration<float>(now - mThrowableShown).count() / .12f, 0.f, 1.f) : 1.f;
-        float const slide = (1.f - fade) * 5.f;
-        bool const hasReserve = reserveCount > 0 && !otherId.empty();
-        float const x = r.width - 160.f + slide;
-        float const y = r.height - 52.f - 12.f + slide;
-        Rect const iconBox{x, y + 12.f, 28.f, 28.f};
-        if (!r.silhouetteArtwork(iconBox, activeId, faded(White, fade)))
-            r.icon(iconBox, "weapon_tactical_grenade.png", faded(White, fade), "G", true);
-        r.text({x + 32.f, y, 126.f, 12.f}, currentName, faded(Color{.77f, .80f, .83f}, fade), .72f);
-        auto const currentText = std::to_string(count), reserveText = std::to_string(reserveCount);
-        float const currentWidth = r.textWidth(currentText, 1.22f, 26.f);
-        float const slashWidth = r.textWidth("/", .92f, 24.f);
-        float const reserveWidth = r.textWidth(reserveText, .86f, 20.f);
-        float const numberX = x + 32.f;
-        r.text({numberX, y + 12.f, currentWidth + 1.f, 26.f}, currentText, faded(White, fade), 1.22f);
-        r.text({numberX + currentWidth + 1.f, y + 12.f, slashWidth + 1.f, 24.f}, "/",
-               faded(Color{.68f, .71f, .74f}, fade), .92f);
-        r.text({numberX + currentWidth + slashWidth + 2.f, y + 14.f, reserveWidth + 1.f, 20.f}, reserveText,
-               faded(Color{.68f, .71f, .74f}, fade), .86f);
-        if (hasReserve)
-            r.text({x + 32.f, y + 37.f, 126.f, 13.f}, std::format("{} [{}]", otherName, throwableKey),
-                   faded(Color{.68f, .71f, .74f}, fade), .68f);
+        auto pixels = r.pixelCanvas();
+        constexpr float textSize = 3.f, countSize = 5.f;
+        float const labelHeight = std::ceil(pixels.textLineHeight(textSize));
+        float const countHeight = std::ceil(pixels.textLineHeight(countSize));
+        auto const currentText = std::to_string(count);
+        std::string_view const separator = counts.differentType ? "/" : "";
+        auto const reserveText = counts.differentType ? std::to_string(counts.reserve) : std::string{};
+        auto const switchHint = counts.differentType ? std::format("[{}] {}", throwableKey, otherName) : std::string{};
+        auto const measure = [&](std::string_view label, float size, float height) {
+            return label.empty() ? 0.f : pixels.textWidth(label, size, height) + 1.f;
+        };
+        auto const layout = hud::throwableHudLayout(
+            pixels.width, pixels.height, pixels.guiScale(), labelHeight, countHeight,
+            measure(currentName, textSize, labelHeight), measure(currentText, countSize, countHeight),
+            measure(separator, textSize, labelHeight), measure(reserveText, textSize, labelHeight),
+            measure(switchHint, textSize, labelHeight));
+        auto const white = faded(Color{1.f, 1.f, 1.f}, fade);
+        auto const cyan = faded(Color{.40f, .96f, 1.f}, fade);
+        if (!pixels.silhouetteArtwork(layout.icon, activeId, white))
+            pixels.icon(layout.icon, "weapon_tactical_grenade.png", white, "G", true);
+        pixels.text(layout.name, currentName, cyan, textSize);
+        pixels.text(layout.current, currentText, white, countSize);
+        if (counts.differentType) {
+            pixels.text(layout.separator, separator, faded(Color{.84f, .90f, .94f}, fade), textSize);
+            pixels.text(layout.reserve, reserveText, cyan, textSize);
+            pixels.text(layout.hint, switchHint, cyan, textSize);
+        }
     } else {
         mThrowableId.clear();
+        mThrowableOtherId.clear();
     }
     float const targetY = p.pingRight ? metricsBottom + 9 : 9.f;
     auto feedY = [&] {

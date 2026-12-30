@@ -25,6 +25,7 @@ class CombatHudContracts(unittest.TestCase):
         hud = (ROOT / "src-client/hud/FpsHudRenderer.cpp").read_text(encoding="utf-8-sig")
         host = (ROOT / "src-client/ui/ClientUiHost.cpp").read_text(encoding="utf-8-sig")
         self.assertIn('data::str(throwableHud, "activeId")', hud)
+        self.assertIn('data::str(throwableHud, "active")', hud)
         self.assertIn("activeId, heldItemId, counts", hud)
         self.assertIn("getSelectedItem()", host)
         self.assertIn("heldItem.isNull()", host)
@@ -32,7 +33,7 @@ class CombatHudContracts(unittest.TestCase):
         self.assertIn("mThrowableId.clear()", hud)
         self.assertIn("deployLocked, deploying", host)
 
-    def test_throwable_layout_is_transparent_and_count_rules_follow_ids(self):
+    def test_throwable_layout_is_transparent_and_only_draws_a_distinct_reserve(self):
         hud = (ROOT / "src-client/hud/FpsHudRenderer.cpp").read_text(encoding="utf-8-sig")
         block = hud[hud.index("auto const activeId = data::str(throwableHud"):
                      hud.index("float const targetY = p.pingRight", hud.index("auto const activeId = data::str(throwableHud"))]
@@ -40,12 +41,29 @@ class CombatHudContracts(unittest.TestCase):
         self.assertIn("throwableHudCounts(activeId, activeCount, otherId, otherCount)", block)
         self.assertIn('data::integer(throwableHud, "count")', block)
         self.assertIn('data::integer(throwableHud, "otherCount")', block)
-        self.assertIn("std::to_string(reserveCount)", block)
-        self.assertIn("hasReserve", block)
-        self.assertIn("throwableKey", block)
+        self.assertIn("std::to_string(counts.reserve)", block)
+        self.assertIn("if (counts.differentType)", block)
+        self.assertIn("r.pixelCanvas()", block)
+        self.assertIn("hud::throwableHudLayout(", block)
+        self.assertNotIn("312.f", block)
+        self.assertIn("textSize = 3.f, countSize = 5.f", block)
+        for label in ("currentName", "currentText", "separator", "reserveText", "switchHint"):
+            self.assertIn(f"measure({label},", block)
+        self.assertIn("pixels.text(layout.name, currentName, cyan, textSize)", block)
+        self.assertIn("pixels.text(layout.current, currentText, white, countSize)", block)
+        self.assertIn('separator = counts.differentType ? "/" : ""', block)
+        self.assertIn('measure(separator, textSize, labelHeight)', block)
+        self.assertIn('counts.differentType ? std::format("[{}] {}", throwableKey, otherName)', block)
+        reserve = block.split("if (counts.differentType) {", 1)[1].split("\n        }", 1)[0]
+        self.assertEqual(block.count("pixels.text(layout.separator,"), 1)
+        self.assertIn("pixels.text(layout.separator, separator,", reserve)
+        self.assertIn("pixels.text(layout.reserve, reserveText, cyan, textSize)", reserve)
+        self.assertIn("pixels.text(layout.hint, switchHint, cyan, textSize)", reserve)
+        self.assertNotIn("busy", block)
         self.assertIn("silhouetteArtwork", block)
-        self.assertIn("silhouetteArtwork(iconBox, activeId", block)
+        self.assertIn("silhouetteArtwork(layout.icon, activeId, white)", block)
         self.assertNotIn('activeId + ".png"', block)
+        self.assertIn("mThrowableOtherId != otherId", block)
 
     def test_weapon_icons_keep_pistol_scale_and_launcher_fallback(self):
         hud = (ROOT / "src-client/hud/FpsHudRenderer.cpp").read_text(encoding="utf-8-sig")

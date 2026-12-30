@@ -287,6 +287,11 @@ float UiRenderer::glyphPixels(float size) const {
     auto const minimum = mTextPolicy == TextPolicy::Menu ? 2.f : 1.f;
     return std::max(minimum, std::round(mScale * mLogicalScale * size));
 }
+UiRenderer UiRenderer::pixelCanvas() const {
+    auto const view = pixelViewport(width, height, mLogicalScale, mScale, cursorWindowExtent());
+    return UiRenderer(mContext, mFont, mIcons, view.guiWidth, view.guiHeight, view.scale, {},
+                      1.f / view.scale, TextPolicy::Pixels);
+}
 float UiRenderer::textLineHeight(float size, float paddingPixels) const {
     // One line's native font height at the requested bitmap scale, expressed in layout units.
     return (std::max(0.f, mFont.getWrapHeight()) * glyphPixels(size) + std::max(0.f, paddingPixels)) /
@@ -364,7 +369,8 @@ void UiRenderer::textRun(RectangleArea line, std::string s, Color c, float effec
     constexpr auto a = ::ui::TextAlignment::Left;
     auto const lineH = wrapHeight * effectiveSize;
     // Match the native baseline without escaping a compact row's reserved box.
-    auto const lineY = std::floor((line._y0 + line._y1 - lineH) * .5f);
+    auto const centerY = (line._y0 + line._y1 - lineH) * .5f;
+    auto const lineY = mTextPolicy == TextPolicy::Pixels ? centerY : std::floor(centerY);
     line._y0 = std::clamp(snap(lineY), line._y0, std::max(line._y0, line._y1 - lineH));
     line._y1 = snap(line._y0 + lineH);
     textKeep.push_back(std::move(s));

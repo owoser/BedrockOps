@@ -64,6 +64,7 @@ class FpsHudRenderer {
     ClientClock::time_point mFeedMoved{};
     ClientClock::time_point mThrowableShown{};
     std::string mThrowableId;
+    std::string mThrowableOtherId;
     FfaHudState mFfa;
     void drawTop(ui::UiRenderer&, HudSnapshot const&, HudPreferences const&, ClientClock::time_point);
     void drawFfaTop(ui::UiRenderer&, HudSnapshot const&, HudPreferences const&, ClientClock::time_point);

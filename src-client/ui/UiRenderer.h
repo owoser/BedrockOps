@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -15,6 +16,18 @@ namespace gamemod_tacz::client::ui {
 struct Point {
     float x = -1, y = -1;
 };
+struct PixelViewport {
+    float guiWidth, guiHeight, scale;
+};
+[[nodiscard]] inline PixelViewport pixelViewport(float width, float height, float logicalScale,
+                                                 float guiScale, Point window) {
+    // Undo BO's HUD scale before converting the native viewport to physical pixels.
+    float const w = width * logicalScale, h = height * logicalScale;
+    float const sx = window.x / w, sy = window.y / h;
+    // During a resize the client rectangle may already describe the next frame.
+    bool const matches = sx >= 1.f && sy >= 1.f && std::abs(sx - sy) < .01f * sx;
+    return {w, h, matches ? sx : guiScale};
+}
 struct Rect {
     float x = 0, y = 0, w = 0, h = 0;
     [[nodiscard]] bool contains(Point p) const { return p.x >= x && p.y >= y && p.x < x + w && p.y < y + h; }
@@ -49,7 +62,7 @@ class IconPaths {
 };
 
 enum class Align { Left, Center, Right };
-enum class TextPolicy { Legacy, Menu };
+enum class TextPolicy { Legacy, Menu, Pixels };
 class UiRenderer {
   public:
     UiRenderer(MinecraftUIRenderContext&, Font&, IconPaths const&, float width, float height, float guiScale,
@@ -68,6 +81,9 @@ class UiRenderer {
     // Logical line-box height using the same bitmap scale as text(). Padding is in physical pixels.
     [[nodiscard]] float textLineHeight(float size = 1.f, float paddingPixels = 2.f) const;
     [[nodiscard]] float textWidth(std::string_view label, float size, float height) const;
+    // Nested view over the same render target. One layout unit is one screen pixel.
+    [[nodiscard]] UiRenderer pixelCanvas() const;
+    [[nodiscard]] float guiScale() const { return mScale; }
     void fill(Rect r, Color color);
     void text(Rect r, std::string_view label, Color tint = White, float size = 1, Align align = Align::Left);
     void transientText(Rect r, std::string_view label, Color tint, float size);
