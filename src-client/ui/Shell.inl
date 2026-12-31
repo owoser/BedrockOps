@@ -52,39 +52,6 @@ std::string shellRatio(Json const& source, std::string_view key, bool percent = 
     if (value < 0) return "—";
     return percent ? std::format("{:.1f}%", value * 100.f) : std::format("{:.2f}", value);
 }
-bool legacyShortcutsValid(Shortcuts const& shortcuts) {
-    for (int i = Shortcuts::Hub; i < Shortcuts::Settings; ++i) {
-        if (!Shortcuts::allowed(shortcuts.key[i], static_cast<Shortcuts::Action>(i))) return false;
-        for (int j = Shortcuts::Hub; j < i; ++j) if (shortcuts.key[i] == shortcuts.key[j]) return false;
-    }
-    return true;
-}
-int freeSettingsKey(Shortcuts const& shortcuts) {
-    auto const used = [&](int code) {
-        for (int i = Shortcuts::Hub; i < Shortcuts::Settings; ++i)
-            if (shortcuts.key[i] == code) return true;
-        return false;
-    };
-    if (!used(Shortcuts::settingsCode)) return Shortcuts::settingsCode;
-    for (int code = 0x70; code <= 0x7b; ++code) // F1–F12 fallback when an old binding owns F8.
-        if (!used(code)) return code;
-    return Shortcuts::settingsCode; // Unreachable with three legacy bindings; valid() still guards the result.
-}
-int freeBindingKey(Shortcuts const& shortcuts, Shortcuts::Action action, std::initializer_list<int> preferred) {
-    for (auto code : preferred) {
-        bool used = false;
-        for (int i = 0; i < Shortcuts::Count; ++i) used = used || (i != action && shortcuts.key[i] == code);
-        if (!used && Shortcuts::allowed(code, action)) return code;
-    }
-    auto const first = action == Shortcuts::Throwable ? static_cast<int>('0') : 0x70;
-    auto const last = action == Shortcuts::Throwable ? static_cast<int>('9') : 0x7b;
-    for (int code = first; code <= last; ++code) {
-        bool used = false;
-        for (int i = 0; i < Shortcuts::Count; ++i) used = used || (i != action && shortcuts.key[i] == code);
-        if (!used && Shortcuts::allowed(code, action)) return code;
-    }
-    return action == Shortcuts::Throwable ? '3' : 'C';
-}
 } // namespace
 
 void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
@@ -129,21 +96,12 @@ void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
     if (unrecognized || !version.is_number_integer() || version != 1) return;
     Shortcuts saved;
     saved.key[Shortcuts::Hub] = integer(value,"keyHub",saved.key[Shortcuts::Hub]);
-    saved.key[Shortcuts::Workshop] = integer(value,"keyWorkshop",saved.key[Shortcuts::Workshop]);
     saved.key[Shortcuts::Scores] = integer(value,"keyScores",saved.key[Shortcuts::Scores]);
-    if (value.contains("keyLoadout")) saved.key[Shortcuts::Loadout] = integer(value,"keyLoadout",saved.key[Shortcuts::Loadout]);
-    else saved.key[Shortcuts::Loadout] = freeBindingKey(saved, Shortcuts::Loadout, {'C','B','F','I','J','K','L','M','N','O','P','R','U','V','X','Y'});
-    if (value.contains("keyThrowable")) saved.key[Shortcuts::Throwable] = integer(value,"keyThrowable",saved.key[Shortcuts::Throwable]);
-    if (value.contains("keySettings")) {
-        saved.key[Shortcuts::Settings] = integer(value,"keySettings",-1);
-        if (saved.valid()) shortcuts = saved;
-    } else if (legacyShortcutsValid(saved)) {
-        // Keep the older actions and pick free keys for the newly added shortcuts and settings.
-        if (!value.contains("keyThrowable"))
-            saved.key[Shortcuts::Throwable] = freeBindingKey(saved, Shortcuts::Throwable, {'3','4','5','6','7','8','9','0','1','2'});
-        saved.key[Shortcuts::Settings] = freeSettingsKey(saved);
-        if (saved.valid()) shortcuts = saved;
-    }
+    saved.key[Shortcuts::Throwable] = integer(value,"keyThrowable",saved.key[Shortcuts::Throwable]);
+    bool const hasSettings = value.contains("keySettings");
+    if (hasSettings) saved.key[Shortcuts::Settings] = integer(value,"keySettings",-1);
+    saved.migrateDefaults(value.contains("keyWorkshop") || value.contains("keyLoadout"), hasSettings);
+    if (saved.valid()) shortcuts = saved;
     combatAudio.selected = str(value,"combatPack");
     if (combatAudio.selected.size()>128) combatAudio.selected.clear();
     auto& combat = prefs.combat;
@@ -195,8 +153,7 @@ void ClientUiHost::Impl::storePreferences() {
                         {"metricTps",prefs.tps},{"metricMspt",prefs.mspt},
                         {"compass", prefs.compass}, {"compassLayout", prefs.compassLayout},
                         {"overlayWithModal", prefs.overlayWithModal}, {"hudScale", hudScale},
-                        {"keyHub",shortcuts.key[Shortcuts::Hub]},{"keyLoadout",shortcuts.key[Shortcuts::Loadout]},
-                        {"keyWorkshop",shortcuts.key[Shortcuts::Workshop]},{"keyScores",shortcuts.key[Shortcuts::Scores]},
+                        {"keyHub",shortcuts.key[Shortcuts::Hub]},{"keyScores",shortcuts.key[Shortcuts::Scores]},
                         {"keyThrowable",shortcuts.key[Shortcuts::Throwable]},{"keySettings",shortcuts.key[Shortcuts::Settings]},
                         {"combatPack",combatAudio.selected},{"combatVolume",prefs.combat.volume},
                         {"combatSound",prefs.combat.sound},{"combatHits",prefs.combat.hits},
@@ -779,16 +736,17 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         return;
     }
     if (keys) {
-        constexpr std::array hints{"大厅中打开", "管理五套出战方案", "进入枪匠台改装", "按住查看，松开收起", "战斗中切换投掷物", "战斗或全局界面打开"};
+        constexpr std::array hints{"大厅中打开", "按住查看，松开收起", "战斗中切换投掷物", "战斗或全局界面打开"};
+        static_assert(hints.size() == Shortcuts::Count);
         for (int i = 0; i < Shortcuts::Count; ++i) {
             auto const action = static_cast<Shortcuts::Action>(i);
             auto const active = listening == action;
-            float const top = y + 24 + i * 31.f;
-            Rect const row{x+10,top,w-20,29};
+            float const top = y + 29 + i * 45.f;
+            Rect const row{x+10,top,w-20,41};
             r.drawCard(row,active);
-            r.text({x+20,top+1,w-153,14},Shortcuts::labels[i],active ? Cyan : White,.98f);
-            r.text({x+20,top+15,w-153,12},hints[i],Muted,.78f);
-            button(r,{x+w-123,top+2,103,24},active ? "请按新键…" : shortcuts.name(action),
+            r.text({x+20,top+6,w-153,14},Shortcuts::labels[i],active ? Cyan : White,.98f);
+            r.text({x+20,top+22,w-153,12},hints[i],Muted,.78f);
+            button(r,{x+w-123,top+8,103,25},active ? "请按新键…" : shortcuts.name(action),
                    [this,action,active] {
                        bindingHint.clear();
                        listening = active ? Shortcuts::Count : action;
@@ -797,7 +755,7 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
          r.text({x+11,y+211,w-22,15},bindingHint.empty()
                ? (listening == Shortcuts::Count ? "点击键位后按新键，Esc 取消。" : "正在等待按键，Esc 取消。")
                : bindingHint, bindingHint.empty() ? Cyan : Amber);
-         r.text({x+11,y+227,w-22,14},"支持字母、数字、F1–F12 和数字小键盘。",Muted,.82f);
+         r.text({x+11,y+227,w-22,14},"支持字母、F1–F12 和小键盘数字，主键盘 3 仅用于投掷物。",Muted,.82f);
          r.text({x+11,y+242,w-22,14},"保留 W A S D E Q T Z，Tab 仅用于计分板。",Muted,.82f);
          button(r,{x+10,y+261,col,21},"恢复默认键位",[this] {
             shortcuts = {};

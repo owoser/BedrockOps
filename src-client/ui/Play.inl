@@ -176,16 +176,6 @@ void ClientUiHost::Impl::closeModal() {
     }
 }
 
-void ClientUiHost::Impl::openWaitingGunsmith(ClientSnapshot const& s) {
-    auto const selected = selectedLoadoutSlot(s.waiting);
-    if (selected) slot = selected;
-    loadout = {};
-    secondary = false;
-    gunsmithPane = 0;
-    setScreen(Screen::Gunsmith);
-    search.clear();
-}
-
 bool ClientUiHost::Impl::selectWaitingLoadout(Json data) {
     auto const latest = session.snapshot();
     if (str(latest->waiting, "roomId") != waitingRoomId ||

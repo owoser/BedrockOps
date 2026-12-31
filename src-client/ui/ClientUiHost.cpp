@@ -1225,18 +1225,8 @@ struct ClientUiHost::Impl {
                        boolean(session.snapshot()->host, "allowThrowables", true) &&
                        boolean(session.snapshot()->host, "throwablesAvailable", true)) {
                 room(Room::SwitchThrowable);
-            } else if (code == shortcuts.key[Shortcuts::Loadout] && dialog == Dialog::None && focused == Input::None &&
-                       (!isInActiveMatch(*session.snapshot()) || isRespawnLocked(*session.snapshot()) ||
-                        roundDeployment(*session.snapshot()))) {
-                loadoutReturnScreen = screen;
-                loadoutPage = true;
-                gun(Gun::RequestSync);
             } else if (code == VK_TAB && (!textFields.empty() || !dropdownAnchors.empty())) {
                 cycleModalFocus((GetKeyState(VK_SHIFT) & 0x8000) != 0);
-            } else if (code == shortcuts.key[Shortcuts::Workshop] && focused == Input::None && dialog == Dialog::None &&
-                       (screen == Screen::WaitingHub || screen == Screen::HostConsole)) {
-                auto const snap = session.snapshot();
-                if (isRespawnLocked(*snap)) openWaitingGunsmith(*snap);
             } else if (code == VK_RETURN && focused != Input::None)
                 blur();
             else if (focused != Input::None && !hasKeyboard) {
@@ -1288,14 +1278,6 @@ struct ClientUiHost::Impl {
                            boolean(snap->host, "allowThrowables", true) &&
                            boolean(snap->host, "throwablesAvailable", true)) {
                     room(Room::SwitchThrowable);
-                } else if (code == shortcuts.key[Shortcuts::Loadout] && (!inMatch || deployLocked || roundDeployment(*snap))) {
-                    if (screen == Screen::CloseAll) setScreen(hasRoomMembership(*snap) ? Screen::WaitingHub : Screen::PlayerHub, false);
-                    loadoutReturnScreen = screen;
-                    loadoutPage = true;
-                    gun(Gun::RequestSync);
-                } else if (code == shortcuts.key[Shortcuts::Workshop] && (!inMatch || deployLocked)) {
-                    if (deployLocked && !inspecting) openWaitingGunsmith(*snap);
-                    else setScreen(Screen::Gunsmith);
                 } else if (code == shortcuts.key[Shortcuts::Hub] && !inMatch && !deployLocked) {
                     setScreen(Screen::PlayerHub);
                 } else if (code == VK_ESCAPE) {
@@ -1372,7 +1354,6 @@ struct ClientUiHost::Impl {
     void syncWaitingRoom(ClientSnapshot const&);
     [[nodiscard]] bool showTeamPicker(ClientSnapshot const&) const;
     void closeModal();
-    void openWaitingGunsmith(ClientSnapshot const&);
     bool selectWaitingLoadout(Json);
     void waiting(UiRenderer&, Rect, ClientSnapshot const&);
     void teamPicker(UiRenderer&, Rect, ClientSnapshot const&);
@@ -1816,7 +1797,7 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
         auto const hudLogical = std::min({hudScale, size.x / 375.f, size.y / 225.f});
         UiRenderer frame(event.uiRenderContext(), *font, icons, size.x, size.y, gui, {}, hudLogical);
         if (!visible && inspectState == InspectState::Active && (!inMatch || !tab))
-            hud.drawInspect(frame, inspectGunName, inspectAllowModify, shortcuts.name(Shortcuts::Workshop));
+            hud.drawInspect(frame, inspectGunName, inspectAllowModify);
         else {
             auto framePrefs = prefs;
             framePrefs.motion = style.motion;
@@ -1956,9 +1937,8 @@ void ClientUiHost::Impl::render(ll::event::render::AfterUIRenderEvent& event) {
             ? std::format("{}{} 战绩板", deployLocked && waitingScreen ? "选择出战方案后立即复活  ·  " : "",
                           shortcuts.name(Shortcuts::Scores))
             : showTeamPicker(s) && waitingScreen ? std::string("先选阵营，再确认  ·  ESC 关闭")
-             : std::format("{} 玩家中心    {} 战备    {} 枪匠台    {} 切换投掷物    ESC 关闭",
-                           shortcuts.name(Shortcuts::Hub), shortcuts.name(Shortcuts::Loadout),
-                           shortcuts.name(Shortcuts::Workshop), shortcuts.name(Shortcuts::Throwable));
+             : std::format("{} 玩家中心    {} 全局设置    ESC 关闭",
+                           shortcuts.name(Shortcuts::Hub), shortcuts.name(Shortcuts::Settings));
         r.fill({a.x, r.height - 16, a.w, 1}, Line);
         auto const footerWidth = offerCoverConsent ? a.w - 115.f : a.w;
         Rect const footer{a.x, r.height - 15, footerWidth, 14};

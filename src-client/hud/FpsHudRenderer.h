@@ -33,7 +33,7 @@ class FpsHudRenderer {
     void draw(ui::UiRenderer&, ClientSnapshot const&, HudPreferences const&, bool modal, bool scoreboardHeld,
               std::string_view throwableKey = "3", std::string_view heldItemId = {},
               bool respawnLocked = false, bool roundDeployment = false);
-    void drawInspect(ui::UiRenderer&, std::string_view gunName, bool allowModify, std::string_view returnKey) const;
+    void drawInspect(ui::UiRenderer&, std::string_view gunName, bool allowModify) const;
 
   private:
     struct FfaSideState {

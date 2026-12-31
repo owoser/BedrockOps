@@ -892,7 +892,7 @@ void FpsHudRenderer::reset() {
     mFps = 0;
     resetFfa();
 }
-void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bool allowModify, std::string_view returnKey) const {
+void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bool allowModify) const {
     constexpr float y = 8.f, h = 22.f;
     auto const w = std::min(r.width - 12.f, 472.f);
     auto const x = (r.width - w) * .5f;
@@ -901,13 +901,10 @@ void FpsHudRenderer::drawInspect(ui::UiRenderer& r, std::string_view gunName, bo
     bool const wide = w >= 420.f;
     bool const narrow = w < 220.f;
     auto const keys = wide
-        ? std::format("{}· [{}] 返回枪匠台  ·  [ESC] 结束检视", allowModify ? "· [Z] 3D 改枪  " : "", returnKey)
-        : narrow ? std::format("{}[{}]  [ESC]", allowModify ? "[Z]  " : "", returnKey)
-                 : std::format("{}[{}] 返回  [ESC] 结束", allowModify ? "[Z] 改枪  " : "", returnKey);
-    // Reserve extra room for multi-character key labels before clipping the item name.
-    auto const keyW = (wide ? (allowModify ? 286.f : 202.f)
-                          : narrow ? (allowModify ? 84.f : 64.f) : (allowModify ? 169.f : 117.f))
-                    + 7.f * (static_cast<float>(returnKey.size()) - 1.f);
+        ? (allowModify ? "[Z] 3D 改枪  ·  [ESC] 结束检视" : "[ESC] 结束检视")
+        : narrow ? (allowModify ? "[Z]  [ESC]" : "[ESC]")
+                 : (allowModify ? "[Z] 改枪  [ESC] 结束" : "[ESC] 结束");
+    auto const keyW = std::min(w - 10.f, r.textWidth(keys, 1.f, h) + 2.f);
     auto const leftW = w - keyW - 10.f;
     r.text({x + 5, y, leftW, h}, std::format("{}{}", wide ? "3D 检视中：" : "检视：", gunName), White);
     r.text({x + leftW + 5, y, keyW, h}, keys, Cyan, 1.f, Align::Right);
