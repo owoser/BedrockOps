@@ -397,7 +397,7 @@
   "armory.category.auto_empty_chest": "No recognized TaCZ guns or attachments to import. Choose a category manually for other items.",
   "room.host.config_stale": "These host settings are out of date. Reopen the host console.",
   "room.host.config_saved": "Host settings saved",
-  "room.start.minimum_participants": "At least 2 participants (players + bots) are required to start.",
+  "room.start.minimum_participants": "Not enough participants (players + bots) for this room.",
   "room.start.bot_failed": "The match did not start because there were not enough bots or both teams could not be formed. Check the bot count and armory, then try again.",
   "room.full": "All combatant slots are full.",
   "room.host.changed": "{0} is now the room host.",

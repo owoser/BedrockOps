@@ -1,6 +1,14 @@
 add_rules("mode.debug", "mode.release")
 
-local targetType = "client"
+-- LeviBuildScript also reads target_type when it generates the runtime import library.
+option("target_type")
+    set_default("client")
+    set_values("client", "server")
+    set_showmenu(true)
+    set_description("Select the BedrockOps target platform")
+option_end()
+
+local targetType = get_config("target_type") or "client"
 local llVersion = "26.60.14"
 local taczVersionRange = ">=1.2.0-beta.3 <2.0.0"
 local bedrockThrowVersionRange = ">=1.0.2 <2.0.0"
@@ -20,14 +28,32 @@ add_requires("levilamina " .. llVersion, {configs = {target_type = targetType}})
 add_requires("levibuildscript")
 add_requires("nlohmann_json v3.12.0")
 -- Both sides validate PNG content. Only the server also uses miniz for SGPK.
-add_requires("miniz", "stb 2025.03.14")
+add_requires("miniz 3.1.1")
+if targetType == "client" then
+    add_requires("stb 2025.03.14")
     -- Windows recipe uses Schannel; keep HTTPS support client-only and do not ship another DLL.
     add_requires("libcurl 8.21.0", {system = false, configs = {shared = false, libssh2 = false, zlib = false}})
+
+else
+    add_requires("sqlite3 3.54.0+100", {system = false})
+end
 
 if not has_config("vs_runtime") then
     set_runtimes("MD")
 end
 
+
+if targetType == "server" then
+    target("sgpk")
+        set_kind("static")
+        set_languages("c++23")
+        set_runtimes("MD")
+        add_cxflags("/W0", "/utf-8")
+        add_packages("miniz")
+        add_includedirs("third_party/sgpk/include")
+        add_files("third_party/sgpk/src/*.cpp")
+    target_end()
+end
 
 rule("gamemod.modpacker")
     after_build(function(target)
@@ -51,7 +77,7 @@ rule("gamemod.modpacker")
             modVersion = releaseVersion.version,
             modBuildLoaderVersion = llVersion,
         }
-        local template = "manifest-client.json"
+        local template = "manifest-" .. targetType .. ".json"
         local manifest = io.readfile(path.join(os.projectdir(), template))
         assert(manifest, "Missing " .. template)
         manifest = manifest:gsub("%${(.-)}", function(key)
@@ -77,7 +103,7 @@ rule("gamemod.modpacker")
         end
         assert(bedrockThrowDeps == 1, "Manifest must declare exactly one BedrockThrow dependency: " .. template)
 
-        local outputdir = path.join(os.projectdir(), "bin", variables.modName)
+        local outputdir = path.join(os.projectdir(), "bin", targetType, variables.modName)
         if os.isdir(outputdir) then
             os.tryrm(outputdir)
         end
@@ -119,6 +145,22 @@ rule("gamemod.modpacker")
     end)
 rule_end()
 
+rule("gamemod.embed_shop")
+    on_load(function(target)
+        target:add("includedirs", path.join(target:autogendir(), "shop"))
+    end)
+    before_build(function(target)
+        import("lib.detect.find_tool")
+        local python = assert(find_tool("python"), "Python is required to embed the server shop template")
+        local script = path.join(os.projectdir(), "scripts", "embed-shop.py")
+        local template = path.join(os.projectdir(), "resources", "server", "shop.json")
+        local generated = path.join(target:autogendir(), "shop", "BedrockOpsDefaultShop.inc")
+        -- Re-check content on each server build instead of relying on source timestamps.
+        -- The generator does not touch an identical include, so only its consumer rebuilds when bytes change.
+        os.vrunv(python.program, {"-E", script, template, generated})
+    end)
+rule_end()
+
 target("BedrockOps")
     set_default(true)
     add_rules("@levibuildscript/linkrule")
@@ -131,6 +173,8 @@ target("BedrockOps")
         set_toolchains("clang-cl")
         set_exceptions("cxx")
         add_defines("NOMINMAX", "UNICODE")
+        -- Retain local symbols without embedding the developer checkout path in shipped DLLs.
+        add_shflags("/PDBALTPATH:%_PDB%", {force = true})
         add_cxflags("/utf-8", "/W4", "/w44265", "/w44289", "/w44296", "/w45263", "/w44738", "/w45204")
         add_cxflags(
             "/EHs",
@@ -162,10 +206,21 @@ target("BedrockOps")
         target:data_add("linkdepfiles", library)
     end)
 
+    if targetType == "client" then
         add_defines("LL_PLAT_C", "GAMEMOD_CLIENT")
         add_includedirs("src-client")
         add_headerfiles("src-client/**.h")
         add_files("src-common/**.cpp", "src-client/**.cpp")
         add_packages("libcurl", "miniz", "stb")
         add_syslinks("ws2_32", "iphlpapi", "imm32", "gdi32", "user32", "xaudio2", "shell32")
+    else
+        add_syslinks("advapi32")
+        add_defines("LL_PLAT_S", "GAMEMOD_SERVER")
+        add_packages("sqlite3", "miniz")
+        add_rules("gamemod.embed_shop")
+        add_deps("sgpk")
+        add_includedirs("third_party/sgpk/include", "third_party/hologramlib/include", "src-server")
+        add_headerfiles("src-server/**.h")
+        add_files("src-common/**.cpp", "src-server/**.cpp")
+    end
 target_end()

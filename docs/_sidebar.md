@@ -1,8 +1,7 @@
 - 入门
   - [项目介绍](/)
   - [版本与依赖](/compatibility.md)
-  - [下载客户端 ↗](https://github.com/owoser/BedrockOps/releases)
-  - [获取服务端 ↗](https://license.owoser.cn/store/BedrockOps-Server)
+  - [下载安装包 ↗](https://github.com/owoser/BedrockOps/releases)
 - 玩家指南
   - [客户端安装](/client/install.md)
   - [房间与对局](/client/play.md)
@@ -11,7 +10,7 @@
   - [玩家 QQ 群 ↗](https://qm.qq.com/q/VNuN6BTWGm)
 - 服主指南
   - [服务端安装](/server/install.md)
-  - [授权与迁移](/server/license.md)
+  - [旧版授权与迁移](/server/license.md)
   - [服务端配置](/server/configuration.md)
   - [地图与房间管理](/server/admin.md)
   - [单服性能实测](/server/performance.md)

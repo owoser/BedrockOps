@@ -142,8 +142,8 @@ pre code { display: block; overflow-x: auto; color: var(--text); background: tra
 .routes > div > a { border: 0; border-radius: 0 }
 .routes > div > a:first-child { flex: 1 }
 .routes > div > a:last-child { border-top: 1px solid var(--line); padding-block: 10px; font-size: 14px }
-.routes .host b, .sidebar-nav a[href*="license.owoser.cn/store/"] { color: #ffab60 }
-:root.light .routes .host b, :root.light .sidebar-nav a[href*="license.owoser.cn/store/"] { color: #a54400 }
+.routes .host b { color: #ffab60 }
+:root.light .routes .host b { color: #a54400 }
 .routes .host i:first-child { background: #ff943d; color: #221509 }
 .routes b { font-size: 18px }
 .routes small { display: block; font-size: 14px; color: var(--muted) }

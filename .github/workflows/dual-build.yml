@@ -1,0 +1,80 @@
+name: Build BedrockOps
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Leave empty to build only. Enter the exact version without v to publish a preview from main."
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.1"
+      - name: Check release metadata
+        id: metadata
+        shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.release_version }}
+        run: |
+          ./scripts/build-release.ps1 -ValidateOnly
+          $version = (Get-Content -Raw version.json | ConvertFrom-Json).version
+          if ($env:REQUESTED_VERSION -and $env:REQUESTED_VERSION -cne $version) { throw "Version mismatch" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and package both platforms
+        run: pwsh -File scripts/build-release.ps1 -Side both
+      - name: Verify HUD, packaging and migration contracts
+        run: python -B -m unittest discover -s tests
+      - name: Run native tests in a temporary directory
+        run: pwsh -File tests/unit/run_unit_tests.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dual-release
+          if-no-files-found: error
+          path: |
+            dist/BedrockOps-client-v*.mcmod
+            dist/BedrockOps-server-v*.zip
+            dist/SHA256SUMS.txt
+
+  preview:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_version != '' && inputs.release_version == needs.build.outputs.version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dual-release
+      - name: Verify and create a new prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          client="BedrockOps-client-v$VERSION.mcmod"
+          server="BedrockOps-server-v$VERSION.zip"
+          sha256sum -c SHA256SUMS.txt
+          test -s "$client" && test -s "$server"
+          gh release create "v$VERSION" "$client" "$server" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "BedrockOps v$VERSION" --generate-notes

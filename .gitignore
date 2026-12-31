@@ -39,3 +39,26 @@ Thumbs.db
 /aoci.txt
 /aoci.*.txt
 /Logs/client-aoci/
+
+# Never import a running installation, credentials, or private integration files.
+/config/
+/data/
+/mods/
+/worlds/
+/.lip/
+/logs/
+/src-server/license/
+/third_party/owoser*
+shop.json
+!/resources/server/shop.json
+*.sqlite*
+*.db-journal
+*.dmp
+*.log
+*.key
+*.pfx
+*.pem
+.env
+.env.*
+__pycache__/
+*.py[cod]

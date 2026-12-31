@@ -397,7 +397,7 @@
   "armory.category.auto_empty_chest": "未识别到可导入的 TaCZ 枪械或配件；其他物品请手动选择分类。",
   "room.host.config_stale": "房主配置已过期，请重新打开房主控制台。",
   "room.host.config_saved": "房主配置已保存",
-  "room.start.minimum_participants": "至少需要 2 名参战人员（真人 + AI）才能开始。",
+  "room.start.minimum_participants": "参战人数（真人 + AI）未达到房间最低开局人数。",
   "room.start.bot_failed": "未能生成足够的 AI 或组成两支队伍，本次开局已取消。请检查 AI 数量与军械库后重试。",
   "room.full": "参战席位已满。",
   "room.host.changed": "房主已移交给 {0}。",

@@ -149,4 +149,4 @@ AI 参数类型错误或越界会被拒绝。想禁止 AI 时关闭 `enabled`，
 | `data/templates/` | 地图模板，包含 `.sgpk` 与 `template.json` |
 | `data/map_covers/` | 管理员导入本地封面的位置。使用 PNG 或 JPEG，最大 4 MiB、1600 万像素 |
 | `data/shop.json` | 商城数据，损坏时从本服备份恢复 |
-| `data/license/` | 本服授权资料，限制访问，迁移请按[授权指南](license.md)操作 |
+| `data/license/`（旧版遗留） | 仅历史版本可能使用。`26.60.14031-120beta3` 起不读取也不写入，保留在 `mods/` 之外的备份中即可，详见[旧版授权与迁移](license.md) |

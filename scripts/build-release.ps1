@@ -1,8 +1,8 @@
 param(
     [switch]$ValidateOnly,
     [switch]$PackageOnly,
-    [ValidateSet('client')]
-    [string]$Side = 'client'
+    [ValidateSet('client','server','both')]
+    [string]$Side = 'both'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,17 +75,26 @@ if "logo" in info:
     assert isinstance(logo, str) and logo.startswith("https://"), f"expected an HTTPS lip info.logo, got {logo!r}"
 
 variants = data.get("variants", {}).get("", [])
-assert len(variants) == 1, f"expected 1 variant, got {len(variants)}"
+assert list(data["variants"]) == [""], "expected only default variants"
+assert len(variants) == 2, f"expected 2 variants, got {len(variants)}"
 
-for side in ("client",):
+for side in ("client", "server"):
     matched = [v for v in variants if v.get("side") == side and v.get("platform") == "win-x64"]
     assert len(matched) == 1, f"missing win-x64 {side} variant in lip.toml"
     deps = matched[0].get("deps", {})
     assert deps.get("github.com/LiteLDev/LeviLamina") == ">=26.60.14 <26.61.0", f"unexpected {side} LL dep: {deps}"
     assert deps.get("github.com/MRUIAW/TACZ-Bedrock") == tacz_range, f"unexpected {side} TaCZ dep: {deps}"
     assert deps.get("github.com/owoser/BedrockThrow") == bedrock_throw_range, f"unexpected {side} BedrockThrow dep: {deps}"
+    assert ("github.com/Ieckseyr/HologramLib" in deps) == (side == "server"), "incorrect HologramLib platform"
+    keep = matched[0].get("preserve", [])
+    for folder in ["config", "data" if side == "server" else "soundpacks"]:
+        assert any(f"mods/BedrockOps/{folder}/" + tail in keep for tail in ("", "**")), f"missing preserve for {side}/{folder}"
     assets = matched[0].get("assets", [])
     assert len(assets) == 1, f"expected 1 asset entry for {side}"
+    if side == "server":
+        assert assets[0].get("place") == [{"src":"BedrockOps/", "dest":"mods/BedrockOps/"}], "incorrect server archive placement"
+    else:
+        assert "place" not in assets[0], "let Lip place the client mcmod"
     ext = "mcmod" if side == "client" else "zip"
     expected_type = "mcmod" if side == "client" else "zip"
     assert assets[0].get("type") == expected_type, f"unexpected {side} asset type: {assets[0].get('type')}"
@@ -105,8 +114,8 @@ inventory = hashlib.sha256()
 for name in headers:
     inventory.update(name.encode("ascii") + b"\x00" + hashlib.sha256(sdk_text(sdk / name)).digest())
 assert inventory.hexdigest() == "ecb44844c6eba30d1ce61e0afd326384e1fa46750cb1cca18c5c6a762b9d57f5", "TaCZ SDK header inventory mismatch"
-assert sorted(p.relative_to(sdk).as_posix() for p in (sdk / "lib").rglob("*") if p.is_file()) == ["lib/client/tacz.lib"], "unexpected TaCZ SDK import library inventory"
-for side in ("client",):
+assert sorted(p.relative_to(sdk).as_posix() for p in (sdk / "lib").rglob("*") if p.is_file()) == ["lib/client/tacz.lib", "lib/server/tacz.lib"], "unexpected TaCZ SDK import library inventory"
+for side in ("client", "server"):
     assert hashlib.sha256((sdk / "lib" / side / "tacz.lib").read_bytes()).hexdigest() == "0d8be083c4b21390edfce1cc23e9875b1841225f66511cbcd6556d97552c8969", f"TaCZ {side} import library mismatch"
 assert hashlib.sha256(sdk_text(sdk / "README.md")).hexdigest() == "32338697ab48d02313a0d66a533a7eb26c1622d4772fa910dd9eb036a3ba9854", "TaCZ SDK README mismatch"
 assert not any(p.suffix.lower() == ".dll" for p in sdk.rglob("*")), "TaCZ SDK must not contain runtime DLLs"
@@ -121,8 +130,17 @@ if ($LASTEXITCODE -ne 0) {
     throw 'lip.toml, dependency, TaCZ SDK or curl notice validation failed'
 }
 
-foreach ($manifestName in @('manifest-client.json')) {
+foreach ($manifestName in @('manifest-client.json', 'manifest-server.json')) {
     $template = Get-Content -LiteralPath (Join-Path $root $manifestName) -Raw | ConvertFrom-Json
+    if ($manifestName -cne "manifest-$($template.platform).json" -or
+        $template.extraInfo.supportedLeviLaminaVersions -cne '>=26.60.14 <26.61.0' -or
+        $template.extraInfo.minimumLeviLaminaVersion -cne $release.leviLaminaVersion) {
+        throw "Incorrect platform or LL version in $manifestName"
+    }
+    $holograms = @($template.dependencies | Where-Object { $_.name -ceq 'HologramLib' })
+    if ($holograms.Count -ne [int]($template.platform -eq 'server')) {
+        throw "HologramLib is required only on the server"
+    }
     Assert-TaczDependency $template $manifestName
     Assert-BedrockThrowDependency $template $manifestName
 }
@@ -207,7 +225,7 @@ function New-DeterministicZip([string]$StageRoot, [string]$Destination) {
     }
 }
 
-$sides = if ($Side -eq 'all') { @('client', 'server') } else { @($Side) }
+$sides = if ($Side -eq 'both') { @('client', 'server') } else { @($Side) }
 $distDir = Join-Path $root 'dist'
 $tempParent = Join-Path $root 'build'
 $tempRoot = Join-Path $tempParent ('.package-' + [Guid]::NewGuid().ToString('N'))
@@ -222,17 +240,30 @@ try {
 
     foreach ($currentSide in $sides) {
         if (-not $PackageOnly) {
-            Invoke-Checked 'xmake' @('f', '-P', $root, '-p', 'windows', '-a', 'x64', '-m', 'release', '-y')
-            Invoke-Checked 'xmake' @('build', '-P', $root, '-y')
+            $previousConfig = $env:XMAKE_CONFIGDIR
+            $buildDir = Join-Path $tempParent $currentSide
+            New-Item -ItemType Directory -Force $buildDir | Out-Null
+            Push-Location $root
+            try {
+                $env:XMAKE_CONFIGDIR = $buildDir
+                Invoke-Checked 'xmake' @('f', '-P', $root, '-p', 'windows', '-a', 'x64', '-m', 'release',
+                    '-o', "build/$currentSide", "--target_type=$currentSide", '-y')
+                # LeviBuildScript removes its import library after linking. Re-run prelink for releases.
+                Invoke-Checked 'xmake' @('build', '-P', $root, '-r', '-y', '-j', '8')
+            } finally {
+                $env:XMAKE_CONFIGDIR = $previousConfig
+                Pop-Location
+            }
         }
 
-        $builtDir = Join-Path $root 'bin/BedrockOps'
+        $builtDir = Join-Path $root "bin/$currentSide/BedrockOps"
         $builtManifestPath = Join-Path $builtDir 'manifest.json'
         if (-not (Test-Path -LiteralPath $builtManifestPath)) {
             throw "Missing built manifest for ${currentSide}: $builtManifestPath"
         }
         Assert-NoRuntimeData $builtDir
         Assert-CurlNotice $builtDir $currentSide
+        Invoke-Checked 'python' @('-E', (Join-Path $PSScriptRoot 'verify-payload.py'), $currentSide, $builtDir)
         $builtManifest = Get-Content -LiteralPath $builtManifestPath -Raw | ConvertFrom-Json
         if ($builtManifest.version -cne $release.version -or $builtManifest.platform -cne $currentSide -or
             $builtManifest.name -cne 'BedrockOps' -or $builtManifest.entry -cne 'BedrockOps.dll') {
@@ -257,6 +288,25 @@ try {
         foreach ($item in (Get-ChildItem -LiteralPath $builtDir -Force)) {
             if ($item.Extension -ieq '.pdb') { continue }
             Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $stageModDir $item.Name) -Recurse -Force
+        }
+        $notices = @{
+            'GPL-3.0.txt' = 'LICENSE'
+            'BedrockOps-MIT.txt' = 'LICENSES/BedrockOps-MIT.txt'
+            'THIRD_PARTY_NOTICES.md' = 'THIRD_PARTY_NOTICES.md'
+            'nlohmann-json.txt' = 'LICENSES/nlohmann-json.txt'
+            'miniz.txt' = 'LICENSES/miniz.txt'
+        }
+        if ($currentSide -eq 'client') {
+            $notices['stb.txt'] = 'LICENSES/stb.txt'
+        } else {
+            foreach ($dep in @('sgpk', 'hologramlib', 'bedrock-throw-sdk')) {
+                $notices["$dep.txt"] = "third_party/$dep/LICENSE"
+            }
+        }
+        $noticeDir = Join-Path $stageModDir 'licenses'
+        New-Item -ItemType Directory -Force $noticeDir | Out-Null
+        foreach ($notice in $notices.GetEnumerator()) {
+            Copy-Item -LiteralPath (Join-Path $root $notice.Value) -Destination (Join-Path $noticeDir $notice.Key)
         }
         Assert-NoRuntimeData $stageModDir
         Assert-CurlNotice $stageModDir $currentSide
