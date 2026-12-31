@@ -27,6 +27,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # Match the toolchain used by LeviLamina v26.60.14 for both targets.
+      - name: Set up LLVM 22
+        uses: ZhongRuoyu/setup-llvm@eea6238baf53d41c1615923680d7a738da584318 # v0
+        with:
+          llvm-version: "22"
+      - name: Check clang-cl on PATH
+        shell: pwsh
+        run: |
+          $version = clang-cl --version | Select-Object -First 1
+          Write-Host $version
+          if ($version -notmatch '^clang version 22\.') { throw "Expected clang-cl 22" }
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "3.1.1"
