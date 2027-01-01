@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AfkSettings.h"
 #include "AppearanceSettings.h"
 #include "BotSettings.h"
 #include "core/Types.h"
@@ -113,6 +114,7 @@ struct PluginConfig {
     NameTagConfig     nameTags;
     TeamAppearanceConfig teamAppearance;
     BotSettings       botSettings;
+    AfkSettings       afkSettings;
 
     [[nodiscard]] bool operator==(PluginConfig const&) const noexcept = default;
 };
@@ -156,10 +158,12 @@ public:
     [[nodiscard]] std::uint64_t appearanceRevision() const noexcept { return mAppearanceRevision; }
     [[nodiscard]] bool setAppearance(std::uint64_t expected, AppearanceSettings settings, std::string& error);
     [[nodiscard]] std::uint64_t botSettingsRevision() const noexcept { return mBotSettingsRevision; }
+    [[nodiscard]] std::uint64_t afkSettingsRevision() const noexcept { return mAfkSettingsRevision; }
     [[nodiscard]] std::uint64_t reserveRevision() const noexcept { return mReserveRevision; }
     [[nodiscard]] bool setReserve(std::uint64_t expected, int primary, int secondary, std::string& error,
                                   nlohmann::json const& equipment = nullptr);
     [[nodiscard]] bool setBotSettings(std::uint64_t expected, BotSettings settings, std::string& error);
+    [[nodiscard]] bool setAfkSettings(std::uint64_t expected, AfkSettings settings, std::string& error);
 
 private:
     static void enforceInvariants(PluginConfig& cfg) noexcept;
@@ -169,6 +173,7 @@ private:
     std::uint64_t         mAppearanceRevision = 0;
     mutable std::uint64_t mReserveRevision = 0;
     std::uint64_t         mBotSettingsRevision = 0;
+    std::uint64_t         mAfkSettingsRevision = 0;
     mutable nlohmann::json mDocument; // Last loaded/saved document, including unknown keys.
 };
 

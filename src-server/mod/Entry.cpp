@@ -531,17 +531,21 @@ void Entry::Impl::sendAdminSnapshot(Player& player, json const& reply) {
         if (!room) continue;
         auto const& roomCfg = room->config();
         auto const& hostCfg = room->hostConfig();
+        auto const counts = room->population();
         activeRooms.push_back({{"roomId", roomCfg.id}, {"roomCode", hostCfg.roomCode}, {"roomName", roomCfg.displayName},
             {"templateId", room->templateId()}, {"mode", toModeCode(roomCfg.mode)}, {"modeName", toModeDisplayName(roomCfg.mode)},
             {"state", toString(room->state())},
-            {"botCount", room->playerCount() - room->humanCount()},
-            {"playerCount", room->playerCount()}, {"maxPlayers", roomCfg.maxPlayers}, {"isPrivate", hostCfg.isPrivate}});
+            {"botCount", counts.bots}, {"plannedBots", counts.plannedBots},
+            {"playerCount", counts.humans}, {"spectatorCount", counts.spectators},
+            {"maxPlayers", roomCfg.maxPlayers}, {"isPrivate", hostCfg.isPrivate}});
     }
     json snapshot{
         {"isOp", true}, {"revision", revision.token}, {"allowLocalCoverImport", true},
         {"allowHttpMapCovers", cfg.allowHttpMapCovers},
         {"botSettingsRevision", ConfigManager::getInstance().botSettingsRevision()},
         {"botSettings", cfg.botSettings}, {"botStats", BotManager::getInstance().snapshot(player.getLevel())},
+        {"afkSettingsRevision", ConfigManager::getInstance().afkSettingsRevision()},
+        {"afkSettings", cfg.afkSettings},
         {"appearanceRevision", ConfigManager::getInstance().appearanceRevision()},
         {"nameTags", cfg.nameTags}, {"teamAppearance", cfg.teamAppearance},
         {"lobby", {{"configured", lobbyCfg.configured}, {"protectLobby", lobbyCfg.protectLobby},
@@ -825,7 +829,7 @@ void Entry::Impl::roomAction(Player& player, RoomActionType action, json const& 
                 return !teammate || teammate->team != member->team;
             });
             (void)SpectateManager::getInstance().cycleFollowTarget(player, candidates);
-            ok = true;
+            return; // The regular HUD update carries the actual mode, including target loss.
         } else if (!active && (p.contains("roomId") || p.contains("roomCode"))) {
             restoreInspect(player);
             roomId = p.value("roomId", std::string{});
@@ -1244,6 +1248,32 @@ bool Entry::Impl::adminCommand(Player& player, json const& p, bool fromForm) {
             }});
         }
         updateFeedback(ok, ok ? "AI 设置已保存，人数限制不清退进行中的对局" : message);
+        return ok;
+    }
+    if (op == "set_afk_settings") {
+        auto const ticket = adminRevisions.find(uuid);
+        auto const rev = p.find("afkSettingsRevision");
+        auto& config = ConfigManager::getInstance();
+        if (fromForm || requestId.empty() || setup().isInSetup(uuid) || inspection.contains(uuid)
+            || SpectateManager::getInstance().isSpectating(uuid) || ticket == adminRevisions.end()
+            || Clock::now() >= ticket->second.expires || rev == p.end() || !rev->is_number_unsigned()
+            || rev->get<std::uint64_t>() != config.afkSettingsRevision()) {
+            updateFeedback(false, "当前场景或挂机设置版本已变化，请返回大厅刷新管理员界面");
+            return false;
+        }
+        auto settings = p.contains("afkSettings") ? AfkSettings::read(p.at("afkSettings")) : std::nullopt;
+        if (!settings) {
+            updateFeedback(false, "挂机设置不完整或超出允许范围");
+            return false;
+        }
+        ok = config.setAfkSettings(rev->get<std::uint64_t>(), *settings, message);
+        if (ok) {
+            player.getLevel().forEachPlayer(std::function<bool(Player&)>{[&](Player& other) {
+                if (&other != &player && !other.isSimulatedPlayer() && isOpPlayer(other)) sendAdminSnapshot(other);
+                return true;
+            }});
+        }
+        updateFeedback(ok, ok ? "挂机设置已保存，后续检测按新设置执行" : message);
         return ok;
     }
     if (op == "set_appearance") {
@@ -2205,6 +2235,7 @@ bool Entry::enable() {
         botnotice::configure({cfg.botSettings.hideAnnouncements, cfg.botSettings.compactConsole});
         if (!botnotice::enable()) logger().warn("AI 公告过滤未完全启用，请检查服务端日志");
         bot_metrics::enable();
+        BotManager::enableAimSync();
         impl->shutdown = std::make_unique<GracefulShutdown>(rooms().mapQueue(), rooms().slots());
         stopCallbacks = {
             .onDespawnBots = [] { BotManager::getInstance().despawnAllBots(); },
@@ -2340,6 +2371,7 @@ bool Entry::disable() {
     mImpl->clearPlayers(currentLevel());
     botnav::BotNavigation::getInstance().shutdown();
     botnotice::disable();
+    BotManager::disableAimSync();
     bot_metrics::disable();
     gateway().disable();
     ArenaProtector::getInstance().disable();

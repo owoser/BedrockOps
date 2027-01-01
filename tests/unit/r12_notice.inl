@@ -1,5 +1,16 @@
 // Include bot/notice/BotNotices.h with the other test_core.cpp headers first.
 
+void testServerListPopulation() {
+    using gamemod_tacz::botnotice::announcedPlayers;
+    CHECK(announcedPlayers(11, 11, 8) == 3);
+    CHECK(announcedPlayers(3, 3, 2) == 1);
+    CHECK(announcedPlayers(2, 2, 2) == 0);
+    CHECK(announcedPlayers(3, 11, 8) == 3);
+    CHECK(announcedPlayers(3, 3, 4) == 3);
+    CHECK(announcedPlayers(5, 5, 0) == 5);
+    CHECK(announcedPlayers(6, 5, 2) == 6);
+}
+
 void testR12BotNoticeAnnouncementFilter() {
     using namespace gamemod_tacz::botnotice;
     struct Reset {

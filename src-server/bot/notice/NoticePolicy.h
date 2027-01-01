@@ -20,6 +20,12 @@ inline constexpr std::string_view kDefaultConsoleSinkName  = "ll_default_console
 
 enum class AnnouncementKind : std::uint8_t { None, Joined, Left };
 
+// Apply the correction only to a vanilla total we can account for exactly.
+// A different plugin may have already replaced or filtered the reported count.
+[[nodiscard]] constexpr int announcedPlayers(int reported, int enumerated, int ownedBots) noexcept {
+    return reported == enumerated && ownedBots > 0 && ownedBots <= reported ? reported - ownedBots : reported;
+}
+
 struct AnnouncementRef {
     AnnouncementKind kind = AnnouncementKind::None;
     std::string_view playerName{};

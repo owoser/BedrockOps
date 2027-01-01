@@ -20,4 +20,6 @@ OWOSER 对本仓库拥有完整权利的自研源码、脚本和文档采用 GPL
 
 ## 素材
 
-音效声明见客户端 `resources/client/sounds/` 下的许可和来源文件。游戏素材、图像、商标和品牌的权利归相应权利人所有，项目的代码许可不授予这些内容的额外使用权。安装包不附带 Minecraft 本体、服务端程序、枪包或前置模组 DLL。
+客户端随包提供项目方选定的按钮提示音及 WZ1、WZ2、WZ3 战斗音效包。五种事件的素材对应关系见 [sounds/credits.txt](resources/client/sounds/credits.txt)。C1 使用的 CC0 录音及作者另见 [combat/credits.txt](resources/client/sounds/combat/credits.txt)。保留的 Kenney 许可只适用于对应原素材。导出示例会复制当前加载的音频，分享前请替换为有权分发的声音或另行核对许可。
+
+游戏素材、图像、商标和品牌的权利归相应权利人所有，项目的代码许可不授予这些内容的额外使用权。安装包不附带 Minecraft 本体、服务端程序、枪包或前置模组 DLL。

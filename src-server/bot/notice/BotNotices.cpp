@@ -11,21 +11,31 @@
 #include "ll/api/io/LoggerRegistry.h"
 #include "ll/api/io/Sink.h"
 #include "ll/api/memory/Hook.h"
+#include "ll/api/service/Bedrock.h"
 
 #include "mc/network/LoopbackPacketSender.h"
 #include "mc/network/MinecraftPacketIds.h"
 #include "mc/network/NetworkIdentifier.h"
 #include "mc/network/NetworkIdentifierWithSubId.h"
 #include "mc/network/Packet.h"
+#include "mc/network/NetherNetServerLocator.h"
+#include "mc/network/RakNetServerLocator.h"
+#include "mc/certificates/identity/ServerSupportedAuthenticationTypes.h"
+#include "mc/world/level/GameType.h"
 #include "mc/network/packet/TextPacket.h"
 #include "mc/network/packet/TextPacketPayload.h"
+#include "mc/world/actor/player/Player.h"
+#include "mc/world/level/Level.h"
 
 #include <atomic>
+#include <functional>
+#include <gsl/util>
 #include <memory>
 #include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -34,6 +44,7 @@ namespace gamemod_tacz::botnotice {
 namespace {
 
 std::atomic<bool> gEnabled{false};
+std::atomic<std::thread::id> gLevelThread{std::thread::id{}};
 std::mutex        gControlMutex;
 
 struct RuntimeState {
@@ -43,6 +54,7 @@ struct RuntimeState {
     ll::event::ListenerPtr            disconnectListener;
     ll::event::ListenerPtr            tickListener;
     bool                              packetHooksInstalled        = false;
+    bool                              announcementHooksInstalled  = false;
     bool                              consoleFilterInstalled      = false;
     bool                              lifecycleListenersInstalled = false;
 };
@@ -191,6 +203,73 @@ LL_TYPE_INSTANCE_HOOK(
     origin(userIdentifier, packet);
 }
 
+// Correct only the server-list announcement. Capacity checks, /list, world
+// ticks and other plugins' simulated players retain their normal semantics.
+int listedPlayers(int reported) noexcept {
+    if (reported <= 0 || !gEnabled.load(std::memory_order_acquire)) return reported;
+    // Only a server level tick identifies the thread allowed to walk the world.
+    if (std::this_thread::get_id() != gLevelThread.load(std::memory_order_relaxed)) return reported;
+    try {
+        if (identityRegistry().size() == 0) return reported;
+        auto const level = ll::service::getLevel();
+        if (!level) return reported;
+        int total = 0, bots = 0;
+        level->forEachPlayer(std::function<bool(Player&)>{[&](Player& player) {
+            ++total;
+            if (player.isSimulatedPlayer() && identityRegistry().ownsUuid(player.getUuid().asString())) ++bots;
+            return true;
+        }});
+        return announcedPlayers(reported, total, bots);
+    } catch (...) {
+        return reported;
+    }
+}
+
+// The generated header declares a non-exported copy constructor for the
+// announcement flags. Preserve the entire Windows x64 argument slot verbatim,
+// without reading or constructing the flags. Check both exported prototypes
+// so a change in either locator's argument list fails at compile time.
+using AnnouncementSlot = std::uintptr_t;
+static_assert(sizeof(AnnouncementSlot) == 8 && sizeof(ServerSupportedAuthenticationTypes) == 2);
+template <class Locator>
+using AnnouncementMethod = void (Locator::*)(
+    std::string const&, std::string const&, GameType, int, int, bool, bool, bool,
+    ServerSupportedAuthenticationTypes, Social::Nonce const&
+);
+template <class Locator>
+inline auto const announcementMethod = ll::memory::unchecked(
+    static_cast<AnnouncementMethod<Locator>>(&Locator::$startAnnouncingServer)
+);
+
+LL_TYPE_INSTANCE_HOOK(
+    RakNetAnnouncementHook, ll::memory::HookPriority::Normal, RakNetServerLocator,
+    announcementMethod<RakNetServerLocator>, void,
+    std::string const& name, std::string const& world, GameType mode, int online, int maximum,
+    bool joinable, bool editor, bool hardcore, AnnouncementSlot auth, Social::Nonce const& nonce
+) {
+    origin(name, world, mode, listedPlayers(online), maximum, joinable, editor, hardcore, auth, nonce);
+}
+
+LL_TYPE_INSTANCE_HOOK(
+    NetherNetAnnouncementHook, ll::memory::HookPriority::Normal, NetherNetServerLocator,
+    announcementMethod<NetherNetServerLocator>, void,
+    std::string const& name, std::string const& world, GameType mode, int online, int maximum,
+    bool joinable, bool editor, bool hardcore, AnnouncementSlot auth, Social::Nonce const& nonce
+) {
+    origin(name, world, mode, listedPlayers(online), maximum, joinable, editor, hardcore, auth, nonce);
+}
+
+[[nodiscard]] bool installAnnouncementHooks() {
+    static_cast<void>(&RakNetAnnouncementHook::_AutoHookCount);
+    static_cast<void>(&NetherNetAnnouncementHook::_AutoHookCount);
+    if (RakNetAnnouncementHook::hook() < 0) return false;
+    auto const rollback = gsl::finally([] {
+        if (!gState.announcementHooksInstalled) static_cast<void>(RakNetAnnouncementHook::unhook());
+    });
+    gState.announcementHooksInstalled = NetherNetAnnouncementHook::hook() >= 0;
+    return gState.announcementHooksInstalled;
+}
+
 [[nodiscard]] bool installPacketHooks() {
     // LL_TYPE_INSTANCE_HOOK declares a registrar-only hook counter; manual hook()/unhook() still
     // has to odr-use it or clang-cl (/W4 /WX) reports the inline static member as unused.
@@ -244,6 +323,7 @@ void uninstallPacketHooks() noexcept {
     try {
         tick = bus.emplaceListener<ll::event::ServerLevelTickEvent>([](ll::event::ServerLevelTickEvent&) {
             if (!gEnabled.load(std::memory_order_acquire)) return;
+            gLevelThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
             try {
                 static_cast<void>(identityRegistry().reclaimMarked());
             } catch (...) {
@@ -297,6 +377,7 @@ void uninstallPacketHooks() noexcept {
 // mutex is released, so a hook/unhook thread pause can never contend with the registry lock.
 void disableLocked() noexcept {
     gEnabled.store(false, std::memory_order_release);
+    gLevelThread.store(std::thread::id{}, std::memory_order_relaxed);
 
     try {
         auto& bus = ll::event::EventBus::getInstance();
@@ -337,6 +418,11 @@ void disableLocked() noexcept {
     gState.originalConsoleSink.reset();
     gState.filteringSink.reset();
 
+    if (gState.announcementHooksInstalled) {
+        gState.announcementHooksInstalled = false;
+        if (!NetherNetAnnouncementHook::unhook()) logWarning("BotNotices: NetherNet hook removal failed");
+        if (!RakNetAnnouncementHook::unhook()) logWarning("BotNotices: RakNet hook removal failed");
+    }
     if (gState.packetHooksInstalled) {
         gState.packetHooksInstalled = false;
         try {
@@ -382,6 +468,9 @@ bool enable() {
             logWarning("BotNotices: packet filter unavailable; bot join/leave announcements stay visible");
         }
 
+        if (!listeners || !installAnnouncementHooks()) {
+            logWarning("BotNotices: server-list player count will follow vanilla announcements");
+        }
         gEnabled.store(true, std::memory_order_release);
         return true;
     } catch (...) {
@@ -408,6 +497,7 @@ Status status() noexcept {
         Status result;
         result.enabled                     = gEnabled.load(std::memory_order_acquire);
         result.packetHooksInstalled        = gState.packetHooksInstalled;
+        result.announcementHooksInstalled  = gState.announcementHooksInstalled;
         result.consoleFilterInstalled      = gState.consoleFilterInstalled;
         result.lifecycleListenersInstalled = gState.lifecycleListenersInstalled;
         if (gState.consoleFilterInstalled && gState.serverLogger && gState.filteringSink) {

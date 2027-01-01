@@ -107,6 +107,7 @@ void ClientUiHost::Impl::resetAdminPage() {
     editingAppearance = false;
     appearanceRequest.clear();
     resetBotSettings();
+    resetAfkSettings();
     editingReserve = false;
     reserveDraftPrimary = 6;
     reserveDraftSecondary = 3;
@@ -695,6 +696,7 @@ void ClientUiHost::Impl::adminCatalog(UiRenderer& r, Rect a, ClientSnapshot cons
 #include "AdminAppearance.inl"
 #include "AdminBot.inl"
 #include "AdminReserve.inl"
+#include "AdminAfk.inl"
 
 void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const& s) {
     adminDetailBounds = {};
@@ -737,6 +739,14 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                     blur();
                 }
             }
+            if (afkSettingsRequestId == adminRequestId) {
+                afkSettingsRequestId.clear();
+                if (ok && editingAfkSettings) {
+                    editingAfkSettings = false;
+                    listOffset = 0;
+                    blur();
+                }
+            }
             adminRequestId.clear();
             auto const message = str(receipt, "message");
             notify(std::string(ok ? "成功 · " : "失败 · ") + (message.empty() ? "管理员操作" : message),
@@ -754,6 +764,10 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             if (reserveRequest == adminRequestId) {
                 reserveRequest.clear();
                 reserveRevision = 0;
+            }
+            if (afkSettingsRequestId == adminRequestId) {
+                afkSettingsRequestId.clear();
+                afkSettingsRevision = 0; // A timeout is not proof that the server did not apply the edit.
             }
             adminRequestId.clear();
             notify("未收到确认 · 请刷新核对结果，不要重复提交");
@@ -781,6 +795,11 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
         editingReserve = false;
         blur();
     }
+    if (editingAfkSettings && (!s.accepted || !boolean(s.admin, "isOp") || s.connectionEpoch != afkSettingsEpoch ||
+                               !str(s.waiting, "roomId").empty() || boolean(field(s.admin, "setup"), "active"))) {
+        editingAfkSettings = false;
+        blur();
+    }
     if (!boolean(s.admin, "isOp")) {
         r.text({a.x, a.y + 5.f, a.w, 20.f}, s.admin.is_object() ? "仅限服务器管理员" : "正在等待管理员快照",
                Amber, .88f, Align::Center);
@@ -804,10 +823,11 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
                       roomRulesTemplate.clear();
                       blur();
                       adminTabOffsets[static_cast<std::size_t>(adminTab)] =
-                          (editingAppearance || editingBotSettings || editingReserve) ? 0 : listOffset;
+                          (editingAppearance || editingBotSettings || editingReserve || editingAfkSettings) ? 0 : listOffset;
                       editingAppearance = false;
                       editingBotSettings = false;
                       editingReserve = false;
+                      editingAfkSettings = false;
                       botSettingsRuntimePane = false;
                       adminTab = target;
                       listOffset = adminTabOffsets[static_cast<std::size_t>(adminTab)];
@@ -820,8 +840,11 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
     if (a.h >= 128.f) {
         r.fill({a.x, a.y + 4.f, 2.f, 13.f}, Cyan);
         r.text({a.x + 6.f, a.y, a.w - 104.f, 21.f},
-               editingReserve ? "备弹倍率" : editingBotSettings ? "AI 与性能" : editingAppearance ? "名牌与队服"
-                                                                                          : adminTabLabels[section],
+               editingAfkSettings ? "挂机管理"
+               : editingReserve   ? "备弹倍率"
+               : editingBotSettings ? "AI 与性能"
+               : editingAppearance ? "名牌与队服"
+                                    : adminTabLabels[section],
                White, 1.10f);
         r.text({a.x + a.w - 100.f, a.y, 100.f, 21.f}, adminRequestId.empty() ? "管理员终端" : "等待服务器确认…",
                Amber, .86f, Align::Right);
@@ -1150,21 +1173,36 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             drawReserve(r, a, s, allowed);
             return;
         }
-        auto const entryW = (a.w - 6.f) / 3.f;
-        bool const narrowEntry = a.w < 520.f;
+        if (editingAfkSettings) {
+            drawAfkSettings(r, a, s, allowed);
+            return;
+        }
+        int const entryCols = a.w >= 560.f ? 4 : 2;
+        int const entryRows = (4 + entryCols - 1) / entryCols;
+        float const entryW = (a.w - 3.f * static_cast<float>(entryCols - 1)) / static_cast<float>(entryCols);
+        bool const narrowEntry = entryCols == 2;
         bool const setupActive = boolean(field(s.admin, "setup"), "active");
-        button(r, {a.x, a.y, entryW, 18.f}, narrowEntry ? "名牌与队服" : "名牌与队服 · 实时配置",
+        auto const entryAt = [&](int n) {
+            auto const row = n / entryCols;
+            auto const col = n % entryCols;
+            return Rect{a.x + static_cast<float>(col) * (entryW + 3.f), a.y + static_cast<float>(row) * 21.f,
+                        entryW, 18.f};
+        };
+        button(r, entryAt(0), narrowEntry ? "名牌队服" : "名牌与队服",
                [this] { openAppearance(); },
                allowed && !setupActive && integer<std::uint64_t>(s.admin, "appearanceRevision") != 0);
-        button(r, {a.x + entryW + 3.f, a.y, entryW, 18.f}, narrowEntry ? "AI 与性能" : "AI 与性能 · 实时配置",
+        button(r, entryAt(1), "AI 与性能",
                [this] { openBotSettings(); },
                allowed && !setupActive && integer<std::uint64_t>(s.admin, "botSettingsRevision") != 0 &&
                    botNavigationRequestId.empty());
-        button(r, {a.x + (entryW + 3.f) * 2.f, a.y, entryW, 18.f},
-               narrowEntry ? "武器补给" : "武器与投掷物补给", [this] { openReserve(); },
+        button(r, entryAt(2), narrowEntry ? "武器补给" : "武器与投掷物补给", [this] { openReserve(); },
                allowed && !setupActive && integer<std::uint64_t>(adminReserveConfig(s), "reserveRevision") != 0);
-        a.y += 21.f;
-        a.h -= 21.f;
+        button(r, entryAt(3), "挂机管理", [this] { openAfkSettings(); },
+               allowed && !setupActive && integer<std::uint64_t>(s.admin, "afkSettingsRevision") != 0 &&
+                   botNavigationRequestId.empty());
+        auto const entryHeight = static_cast<float>(entryRows) * 21.f;
+        a.y += entryHeight;
+        a.h -= entryHeight;
         bool const narrow = a.w < 318.f;
         constexpr int testGrant = 500;
         auto const amount = formatAmount(testGrant);
@@ -1311,9 +1349,11 @@ void ClientUiHost::Impl::adminPanel(UiRenderer& r, Rect a, ClientSnapshot const&
             button(r, at(5), "配置封面", [this, id] { openAdminCoverEditor(id); },
                    valid && coverEditorAuthorized(s) && adminRequestId.empty(), Amber);
         } else if (rooms) {
-            label(std::format("#{} · {} · {}/{} · {} · {} · {}", str(item, "roomCode", "—"),
+            label(std::format("#{} · {} · 玩家 {}/{} · {} {} · 观战 {} · {} · {} · {}", str(item, "roomCode", "—"),
                               boolean(item, "isPrivate") ? "私密" : "公开", integer(item, "playerCount"),
-                              integer(item, "maxPlayers"), modeLabel(str(item, "mode")), adminRoomState(str(item, "state")),
+                              integer(item, "maxPlayers"), boolean(item, "plannedBots") ? "预计 Bot" : "Bot",
+                              integer(item, "botCount"), integer(item, "spectatorCount"),
+                              modeLabel(str(item, "mode")), adminRoomState(str(item, "state")),
                               str(item, "templateId")));
             action(at(0), {"强开", {{"op", "room_force"}, {"roomId", id}, {"action", "start"}}, Amber, false, valid});
             confirm(at(1), "强停", "确认强制停止 " + name + "？",

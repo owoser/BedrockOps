@@ -58,49 +58,48 @@ void CombatAudio::load(fs::path const& modDir) {
     reload();
 }
 void CombatAudio::reload() {
-    packs = {""};
     std::error_code ec;
     fs::create_directory(root,ec);
-    if (isLocalPackPath(root,true)) {
-        fs::directory_iterator it(root,ec);
-        for (int n=0; !ec && it!=fs::directory_iterator{} && n<256 && packs.size()<=32; it.increment(ec),++n) {
-            auto const& path = it->path();
-            if (!(isLocalPackPath(path,true) && isLocalPackPath(path/"pack.json",false)) &&
-                !(path.extension()==".zip" && isLocalPackPath(path,false))) continue;
-            auto id = path.filename().u8string();
-            if (id.size()<=128) packs.emplace_back(reinterpret_cast<char const*>(id.data()),id.size());
-        }
-    }
-    std::sort(packs.begin()+1,packs.end());
+    packs = discoverCombatPacks(root.parent_path(),selected);
     step(0);
 }
 void CombatAudio::step(int direction) {
-    auto pos = std::find(packs.begin(),packs.end(),selected);
+    if (packs.empty()) return;
+    auto pos = std::find_if(packs.begin(),packs.end(),[&](auto const& pack){return pack.id==selected;});
     int const count = static_cast<int>(packs.size());
     int const idx = pos==packs.end() ? 0 : static_cast<int>(pos-packs.begin());
     bool const missing = !direction && pos==packs.end();
-    if (direction) selected = pos==packs.end() ? "" : packs[(idx+direction+count)%count];
+    auto const& pack = packs[(idx+std::clamp(direction,-1,1)+count)%count];
+    if (direction) selected=pack.id;
     mixer = std::make_unique<Mixer>();
     auto& bank = mixer->bank;
-    int const defaults = bank.load(root.parent_path()/"resources/client/sounds/combat",true);
+    int const defaults = bank.load(packs.front().path,true);
     title = "C1 · 硬币落袋";
     status = missing ? "未找到上次选择，暂用 C1" : "内置音效  ·  本机生效";
-    if (!missing && !selected.empty() && isLocalPackPath(root,true)) {
-        auto const name = fs::path(std::u8string(selected.begin(),selected.end()));
+    if (!pack.id.empty()) {
         int loaded = -1;
-        try { loaded = bank.load(root/name); } catch (std::exception const&) {}
+        if (isLocalPackPath(pack.path.parent_path(),true)) {
+            try { loaded = bank.load(pack.path); } catch (std::exception const&) {}
+        }
         if (loaded<0) {
-            title = selected;
             status = "无法读取音效包，已使用 C1";
         } else {
-            title = bank.title;
-            status = std::format("{} / 5 已加载",loaded);
+            title = pack.builtin ? pack.id.substr(9)+" · "+bank.title : bank.title;
+            status = std::format("{}{} / 5 已加载",pack.builtin?"内置  ·  ":"本地  ·  ",loaded);
             if (loaded<5) status += "  ·  其余使用 C1";
             if (!bank.author.empty()) status += "  ·  "+bank.author;
         }
     }
     if (defaults!=CombatSounds::Count) status = "内置音效不完整，请检查安装";
     if (!mixer->output) status = "音频设备不可用";
+}
+void CombatAudio::exportExample() {
+    auto const name = mixer ? mixer->bank.exportExample(root) : std::string{};
+    status = name.empty() ? "导出失败，请检查目录权限与音效文件" : "已导出 "+name+"  ·  修改后重新加载";
+}
+void CombatAudio::preview(CombatSounds::Slot slot, int volume) {
+    if (mixer && slot>=CombatSounds::Hit && slot<CombatSounds::Count)
+        mixer->play(slot,std::clamp(volume,0,100)*.01f);
 }
 void CombatAudio::openFolder() {
     if (!isLocalPackPath(root,true) || reinterpret_cast<INT_PTR>(

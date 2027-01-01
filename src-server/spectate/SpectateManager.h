@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Types.h"
+#include "spectate/SpectateFlightPolicy.h"
 
 #include <array>
 #include <cstdint>
@@ -38,6 +39,7 @@ public:
     // Candidates are in desired cycle order (e.g. teammates only). FreeCam follows the last one.
     [[nodiscard]] SpectateMode cycleFollowTarget(Player& player, std::vector<Player*> const& candidates);
     [[nodiscard]] bool isSpectating(std::string const& uuid) const;
+    [[nodiscard]] bool isFollowing(std::string const& uuid) const;
     void onRoomRosterChanged(Level& level, std::string_view roomId, std::vector<Player*> const& liveCombatants);
     void tick(Level& level, std::uint64_t serverTick);
     void cleanupRoom(Level& level, std::string_view roomId);
@@ -68,6 +70,8 @@ private:
         Location returnPoint;
         ArenaBounds bounds;
         GameType previousGameType;
+        spectate_flight::FlightAbilities previousFlight;
+        spectate_flight::NoClipWarmup noClipWarmup;
         std::array<bool, 7> previousAbilities{};
         std::vector<Viewer> viewers;
         std::optional<PlayerKey> followTarget;

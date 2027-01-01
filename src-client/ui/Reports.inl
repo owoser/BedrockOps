@@ -974,13 +974,12 @@ void reportBoardRow(UiRenderer& r, Rect box, Json const* player, int rank, bool 
     if (ffa) rank = integer(*player, "place", rank);
     auto const [nameLine, flagsLine] = reportTwoLines(r, box);
     label(.02f, .10f, nameLine, std::to_string(rank), Muted);
-    label(.11f, k, nameLine, str(*player, "name", "—"), tint);
+    label(.11f, k, nameLine, rosterName(boolean(*player, "bot"), str(*player, "name", "—")), tint);
     auto const mvp = boolean(*player, "mvp");
     auto const mark = box.x + std::max(14.f, box.w * .11f);
     auto const mvpBadgeW = std::max(30.f, reportLine(r) * 2.35f);
     if (mvp) r.text({mark, flagsLine.y, mvpBadgeW, flagsLine.h}, "全场最佳", Amber, ReportBodyText);
     std::string flags;
-    if (boolean(*player, "bot")) flags += "机器人  ";
     if (boolean(*player, "left")) flags += "离场  ";
     if (self) flags += "我";
     auto const flagX = mark + (mvp ? mvpBadgeW + 5.f : 0.f);

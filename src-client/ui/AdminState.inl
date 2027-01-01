@@ -51,6 +51,16 @@
     void openReserve();
     void drawReserve(UiRenderer&, Rect, ClientSnapshot const&, bool allowed);
     void saveReserve();
+
+    bool editingAfkSettings = false;
+    AfkSettings afkSettingsDraft;
+    std::string afkSettingsRequestId;
+    std::uint64_t afkSettingsRevision = 0, afkSettingsEpoch = 0;
+    void resetAfkSettings();
+    void openAfkSettings();
+    void drawAfkSettings(UiRenderer&, Rect, ClientSnapshot const&, bool allowed);
+    void saveAfkSettings();
+
     void resetAdminPage();
     bool scrollAdminDetails(Point, int);
     void adminCatalog(UiRenderer&, Rect, ClientSnapshot const&, bool);

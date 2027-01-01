@@ -1,5 +1,6 @@
 #include "hud/ThrowableHudModel.h"
 #include "hud/CombatFeedLayout.h"
+#include "ui/RosterName.h"
 
 #include <cassert>
 
@@ -58,6 +59,14 @@ static void checkThrowableLayout() {
 }
 
 int main() {
+    using gamemod_tacz::client::ui::rosterName;
+    assert(rosterName(false, "BedrockOpsBot12") == "BedrockOpsBot12");
+    assert(rosterName(false, "Alex") == "Alex");
+    assert(rosterName(true, "BedrockOpsBot1") == "Bot 1");
+    assert(rosterName(true, "BedrockOpsBot12345") == "Bot 12345");
+    assert(rosterName(true, "BedrockOpsBot") == "[Bot] BedrockOpsBot");
+    assert(rosterName(true, "BedrockOpsBot1x") == "[Bot] BedrockOpsBot1x");
+    assert(rosterName(true, "Scout") == "[Bot] Scout");
     checkThrowableLayout();
     assert(combatFeedIconScale("tacz:m320", "rpg") == .85f);
     assert(combatFeedIconScale("tacz:rpg7", "rpg") == 1.10f);

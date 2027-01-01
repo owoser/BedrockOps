@@ -55,7 +55,7 @@ std::string shellRatio(Json const& source, std::string_view key, bool percent = 
 } // namespace
 
 void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
-    combatAudio.selected.clear();
+    combatAudio.selected=CombatPack::defaultId;
     preferencesPath = modDir / "config" / "client-ui.json";
     style = {};
     selectSettings(SettingsPage::General);
@@ -102,8 +102,8 @@ void ClientUiHost::Impl::loadPreferences(std::filesystem::path const& modDir) {
     if (hasSettings) saved.key[Shortcuts::Settings] = integer(value,"keySettings",-1);
     saved.migrateDefaults(value.contains("keyWorkshop") || value.contains("keyLoadout"), hasSettings);
     if (saved.valid()) shortcuts = saved;
-    combatAudio.selected = str(value,"combatPack");
-    if (combatAudio.selected.size()>128) combatAudio.selected.clear();
+    combatAudio.selected = str(value,"combatPack",CombatPack::defaultId);
+    if (combatAudio.selected.size()>128) combatAudio.selected=CombatPack::defaultId;
     auto& combat = prefs.combat;
     combat.sound = boolean(value,"combatSound",true);
     combat.hits = boolean(value,"combatHits",true);
@@ -488,6 +488,11 @@ void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& 
     auto const x = hero.x + std::clamp(hero.w * .042f, 10.f, 24.f);
     auto const y = hero.y + std::max(2.f,(hero.h - 110.f) * .5f);
     auto const labelW = std::min(hero.w - 22, std::max(192.f, hero.w * .51f));
+    auto const now = ClientClock::now();
+    if (now >= hubRefreshDue && s.accepted && dialog == Dialog::None && !hasRoomMembership(s) && !reportsPage) {
+        hubRefreshDue = now + 5s;
+        room(Room::RequestList);
+    }
     auto const& roomOverview = field(s.lobby, "roomOverview");
     auto const openRooms = shellNumber(roomOverview, "openRooms");
     r.fill({x,y+6,14,1}, Cyan);
@@ -496,8 +501,13 @@ void ClientUiHost::Impl::playerHub(UiRenderer& r, Rect a, ClientSnapshot const& 
     float const headline = hero.w >= 405.f ? 25.f : 21.f;
     if (!r.surface({x, y+32.f-headline*.5f, headline*4.22f, headline}, "headline.png"))
         r.text({x, y+14, labelW, 36}, "准备出击", White, titleSize);
-    r.text({x, y+51, labelW, 18}, std::format("{} 个公开房间  ·  {} 名玩家在线", openRooms,
-                                               shellNumber(roomOverview, "playersOnline")), White,.9f);
+    auto const humans = shellNumber(roomOverview, "playersOnline");
+    auto const bots = shellNumber(roomOverview, "botsOnline");
+    auto const spectators = shellNumber(roomOverview, "spectatorsOnline");
+    auto presenceText = std::format("在线玩家 {}（观战 {}） · Bot {} · 公开房间 {}", humans, spectators, bots, openRooms);
+    if (r.textWidth(presenceText,.9f,18)>labelW)
+        presenceText=std::format("玩家 {}（观战 {}） · Bot {} · 房间 {}",humans,spectators,bots,openRooms);
+    r.text({x, y+51, labelW, 18}, presenceText, White,.9f);
     Rect const deploy{x, y+78, 96, 27};
     button(deploy, [this] { setScreen(Screen::RoomLobby); }, true, [&] {
         r.primary(deploy, "进入大厅", true);
@@ -710,8 +720,10 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         r.text({x+38,y+32,w-76,24},combatAudio.title,White,1.1f,Align::Center);
         button(r,{x+w-34,y+32,24,24},"›",[step]{step(1);});
         r.text({x+10,y+58,w-20,16},combatAudio.status,Muted,.87f,Align::Center);
-        button(r,{x+10,y+79,col,21},"打开音效包目录",[this]{combatAudio.openFolder();});
-        button(r,{second,y+79,col,21},"重新加载",[this]{combatAudio.reload();});
+        float const third = (w-30)/3.f;
+        button(r,{x+10,y+79,third,21},"打开目录",[this]{combatAudio.openFolder();});
+        button(r,{x+15+third,y+79,third,21},"导出示例",[this]{combatAudio.exportExample();});
+        button(r,{x+20+2*third,y+79,third,21},"重新加载",[this]{combatAudio.reload();});
         toggle(0,110,"战斗音效",c.sound,[this]{prefs.combat.sound=!prefs.combat.sound;});
         auto const volume = [this](int delta) {
             prefs.combat.volume=std::clamp(prefs.combat.volume+delta,0,100);
@@ -728,15 +740,24 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         toggle(col+5,191,"击杀图标",c.icons,[this]{prefs.combat.icons=!prefs.combat.icons;});
         toggle(0,218,"连续击杀",c.chain,[this]{prefs.combat.chain=!prefs.combat.chain;});
         r.text({second,y+218,col,21},"动效跟随「音效与外观」",Muted,.84f,Align::Center);
-        r.text({x+10,y+248,w-20,18},"本地文件夹或 ZIP  ·  修改文件后点击重新加载",Muted,.9f,Align::Center);
+        constexpr std::array samples{"命中","击杀","爆头","助攻","远射"};
+        static_assert(samples.size()==CombatSounds::Count);
+        r.text({x+10,y+246,30,21},"试听",Muted,.9f,Align::Center);
+        float const sampleWidth=(w-70)/5.f;
+        for (int i=0; i<CombatSounds::Count; ++i) {
+            Rect const rect{x+44+i*(sampleWidth+4),y+246,sampleWidth,21};
+            bool const canPreview=c.sound && c.volume>0;
+            button(rect,[this,i]{combatAudio.preview(static_cast<CombatSounds::Slot>(i),prefs.combat.volume);},
+                   canPreview,[&]{r.drawButton(rect,samples[i],canPreview,Cyan);},Cue::Silent);
+        }
         button(r,{x+10,y+278,col,21},"恢复战斗默认",[this]{
-            prefs.combat={};combatAudio.selected.clear();combatAudio.reload();storePreferences();
+            prefs.combat={};combatAudio.selected=CombatPack::defaultId;combatAudio.reload();storePreferences();
         });
         button(r,{second,y+278,col,21},"完成",[this]{dismissPreferences();});
         return;
     }
     if (keys) {
-        constexpr std::array hints{"大厅中打开", "按住查看，松开收起", "战斗中切换投掷物", "战斗或全局界面打开"};
+        constexpr std::array hints{"大厅中打开", "按住查看，松开收起", "观战时切换视角", "战斗或全局界面打开"};
         static_assert(hints.size() == Shortcuts::Count);
         for (int i = 0; i < Shortcuts::Count; ++i) {
             auto const action = static_cast<Shortcuts::Action>(i);
@@ -861,7 +882,7 @@ void ClientUiHost::Impl::drawPreferences(UiRenderer& r) {
         tab = false;
         avatarDue = {};
         prefs = HudPreferences{};
-        combatAudio.selected.clear();
+        combatAudio.selected=CombatPack::defaultId;
         combatAudio.reload();
         hudScale = 1.f;
         hudPreview = reportsAutoOpen = true;

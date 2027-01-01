@@ -2,6 +2,7 @@
 
 #include "bot/BotTypes.h"
 #include "bot/BotPolicy.h"
+#include "bot/BotAimPolicy.h"
 #include "bot/BotFlashPolicy.h"
 
 #include <deque>
@@ -28,6 +29,9 @@ struct BotHumanCombatant {
 class BotManager {
 public:
     static BotManager& getInstance();
+    static void enableAimSync();
+    static void disableAimSync();
+    void finishAimSync(Level& level) const;
 
     // Server-thread reservations include the actors still waiting in the queue.
     int available() const;
@@ -58,7 +62,10 @@ public:
     void tick(Level& level, std::uint64_t serverTick);
 
     // Server-side GunFireEvent only. Never calls TaCZ or retains the shooter.
-    [[nodiscard]] bool shouldBlockFlashRound(Player& shooter);
+    [[nodiscard]] bool shouldBlockRound(Player& shooter);
+    // Combat hooks report effective damage without granting target acquisition or reaction bypass.
+    // The bot stores only the attacker identity and turns toward it at the normal yaw/pitch rate.
+    void notifyBotDamaged(Player const& victim, Actor const* attacker);
     [[nodiscard]] bool isBot(Actor const& actor) const;
     [[nodiscard]] bool isBotUuid(std::string_view uuid) const;
     // Borrowed until the next membership change; callers still check the room roster.
@@ -86,11 +93,17 @@ private:
         EntityKey key;
         std::string roomId;
         BotTuning tuning;
+        bot_aim::Tuning aim;
         int dimension;
         float effectiveRange;
         std::vector<Location> patrolPoints;
         bot_flash::Policy flash;
         std::optional<EntityKey> target;
+        std::optional<EntityKey> alertSource;
+        std::optional<bot_aim::Angles> focusAim;
+        std::optional<bot_aim::Angles> triggerAim;
+        std::uint64_t alertUntil = 0;
+        std::uint64_t lastAimTick = 0;
         std::uint64_t acquiredTick = 0;
         std::uint64_t nextSenseTick = 0;
         std::uint64_t nextMoveTick = 0;
@@ -139,6 +152,8 @@ private:
     bot_policy::FairQueue mSchedule;
     std::unordered_map<std::string, Entry> mBots;
     std::unordered_map<std::string, RoomState> mRooms;
+    std::optional<EntityKey> mTriggering;
+    int mRemainingRays = 0;
     std::mt19937 mRandom{std::random_device{}()};
     std::uint64_t mNameSequence = 0;
     std::uint64_t mPathsStarted = 0, mPathsCompleted = 0, mPathsFailed = 0;

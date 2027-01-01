@@ -1,6 +1,6 @@
 # 服务端安装与更新
 
-本指南对应 Windows x64 服务端及其同构建的 Windows 客户端。当前版本为 `26.60.14031-120beta3`，客户端与服务端均为免费开源版，无需购买、激活或续期。请先核对[版本与依赖](../compatibility.md)。完整版本包含构建号和 TaCZ 后缀，服务端和客户端应使用同一次构建的配套安装件。
+本指南对应 Windows x64 服务端及其同构建的 Windows 客户端。当前版本为 `26.60.14032-120beta3`，客户端与服务端均为免费开源版，无需购买、激活或续期。请先核对[版本与依赖](../compatibility.md)。完整版本包含构建号和 TaCZ 后缀，服务端和客户端应使用同一次构建的配套安装件。
 
 > 仅用于独立竞技服。玩家进入大厅、重连、离房和结算时会清理临时物品，不提供生存服背包托管。
 
@@ -26,10 +26,10 @@ lip list
 3. 安装 Bedrock Ops：
 
 ```powershell
-lip install github.com/owoser/BedrockOps@26.60.14031-120beta3
+lip install github.com/owoser/BedrockOps@26.60.14032-120beta3
 ```
 
-4. 再执行 `lip list`，确认 `github.com/owoser/BedrockOps` 的版本为 `26.60.14031-120beta3`。Lip 会按包内 `place` 规则把归档根的 `BedrockOps/` 放到工作区的 `mods/BedrockOps/`。
+4. 再执行 `lip list`，确认 `github.com/owoser/BedrockOps` 的版本为 `26.60.14032-120beta3`。Lip 会按包内 `place` 规则把归档根的 `BedrockOps/` 放到工作区的 `mods/BedrockOps/`。
 5. 在 `server.properties` 设置 `texturepack-required=true`，让加入的客户端接收服务端资源包。
 6. 启动服务器，检查加载日志和 Pack Stack。确认 Bedrock Ops、TaCZ-Bedrock、URDE、BedrockThrow 与 HologramLib 均加载成功，再[配置大厅与地图](admin.md)。
 
@@ -37,7 +37,7 @@ lip install github.com/owoser/BedrockOps@26.60.14031-120beta3
 
 ## 方式二：手动安装 ZIP
 
-从 [GitHub Releases](https://github.com/owoser/BedrockOps/releases) 下载 `BedrockOps-server-v26.60.14031-120beta3.zip`。归档的唯一顶层目录为 `BedrockOps/`：
+从 [GitHub Releases](https://github.com/owoser/BedrockOps/releases) 下载 `BedrockOps-server-v26.60.14032-120beta3.zip`。归档的唯一顶层目录为 `BedrockOps/`：
 
 ```text
 BedrockOps/
@@ -72,8 +72,8 @@ BedrockOps/
 
 ```powershell
 lip list
-lip update github.com/owoser/BedrockOps@26.60.14031-120beta3 --dry-run
-lip update github.com/owoser/BedrockOps@26.60.14031-120beta3
+lip update github.com/owoser/BedrockOps@26.60.14032-120beta3 --dry-run
+lip update github.com/owoser/BedrockOps@26.60.14032-120beta3
 ```
 
 服务端从 14031 起才提供 Lip 包。后续升级或回退时，请指定同时包含服务端与客户端的完整版本号。更早的客户端标签没有服务端安装包，回退到这类版本需要还原旧服备份。Lip 更新会保留清单声明的用户目录，升级后仍应核对 `config/`、`data/` 和商城文件是否完整。
@@ -90,7 +90,7 @@ lip update github.com/owoser/BedrockOps@26.60.14031-120beta3
 
 1. 正常停服并完成上一节的离线备份。备份中保留旧 ZIP、完整旧 `mods/BedrockOps/`、世界、配置、整个 `data/` 与商城文件。
 2. 在 BDS 的 `mods/` 之外创建版本化备份目录，例如 `<备份根目录>/BedrockOps-server-14030/`。把旧 `mods/BedrockOps/` 整体移动到该备份目录，并确认 BDS 的 `mods/` 下不再存在 `BedrockOps/`。不要把带 `manifest.json` 的旧目录继续留在 `mods/` 下，加载器可能把它识别为第二份模组。
-3. 按上文使用 Lip 安装 `github.com/owoser/BedrockOps@26.60.14031-120beta3`，或把新 ZIP 解压到 `mods/`。确认最终路径是 `mods/BedrockOps/manifest.json`，没有 `mods/BedrockOps/BedrockOps/`。
+3. 按上文使用 Lip 安装 `github.com/owoser/BedrockOps@26.60.14032-120beta3`，或把新 ZIP 解压到 `mods/`。确认最终路径是 `mods/BedrockOps/manifest.json`，没有 `mods/BedrockOps/BedrockOps/`。
 4. 从备份复制 `config/` 和 `data/` 到新的 `mods/BedrockOps/`，保留商城文件在 `mods/BedrockOps/data/shop.json`。旧版遗留的 `data/license/` 仅属于历史授权资料，新版不读取也不写入，建议只留在备份中，不要复制到新活动目录。
 5. 启动并核对日志、大厅、地图模板、商城、玩家数据与房间流程。确认无误后再通知玩家切换到同版客户端。
 

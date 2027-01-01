@@ -53,6 +53,7 @@ void MenuAudio::load(std::filesystem::path const& dir) {
 void MenuAudio::play(Cue cue, float gain) {
     if (!mixer || !(gain > 0)) return;
     auto const i = static_cast<size_t>(cue);
+    if (i >= mixer->voices.size()) return;
     auto* voice = mixer->voices[i];
     if (!voice) return;
     XAUDIO2_VOICE_STATE state{};

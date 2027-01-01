@@ -29,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 #include <gsl/util>
 
 namespace gamemod_tacz {
@@ -687,7 +688,7 @@ void RoomManager::publishRoomsChanged() {
     // Compare the admin-visible state to the last published one, not just before/after Room::tick.
     bool changed = std::exchange(mRoomsChanged, false);
     for (auto const& [id, room] : mRooms) {
-        PublishedRoomState const current{room->state(), room->playerCount(), room->config().mode, room->isPrivate()};
+        PublishedRoomState const current{room->state(), room->population(), room->config().mode, room->isPrivate()};
         auto const [it, inserted] = mPublishedRooms.try_emplace(id, current);
         if (inserted || it->second != current) {
             it->second = current;
@@ -753,7 +754,10 @@ void RoomManager::syncLobbySummary(Player& player) const {
             {"sizeX", meta.sizeX}, {"sizeY", meta.sizeY}, {"sizeZ", meta.sizeZ}});
     }
     auto& gateway = net::ServerNetGateway::getInstance();
-    int openRooms = 0, waitingRooms = 0, activeRooms = 0, playersOnline = 0;
+    int openRooms = 0, waitingRooms = 0, activeRooms = 0;
+    std::size_t spectators = 0;
+    std::unordered_set<std::string> humans, bots;
+    auto& manager = BotManager::getInstance();
     for (auto const* room : listRooms()) {
         ++openRooms;
         auto const state = room->state();
@@ -762,13 +766,21 @@ void RoomManager::syncLobbySummary(Player& player) const {
     }
     player.getLevel().forEachPlayer(std::function<bool(Player&)>{[&](Player& candidate) {
         auto const id = candidate.getUuid().asString();
-        if (gateway.isHandshakeAccepted(id) && !BotManager::getInstance().isBotUuid(id)) ++playersOnline;
+        if (candidate.isSimulatedPlayer()) {
+            if (manager.isBot(candidate)) bots.insert(id);
+        } else if (!manager.isBotUuid(id) && gateway.isHandshakeAccepted(id)) {
+            if (humans.insert(id).second) {
+                auto const* room = findPlayerRoom(id);
+                if (room && room->isSpectator(id)) ++spectators;
+            }
+        }
         return true;
     }});
     nlohmann::json snapshot{
         {"isOp", player.isOperator() || player.getCommandPermissionLevel() >= CommandPermissionLevel::GameDirectors},
         {"playerName", player.getRealName()}, {"roomOverview", {{"openRooms",openRooms},{"waitingRooms",waitingRooms},
-            {"activeRooms",activeRooms},{"playersOnline",playersOnline}}},
+            {"activeRooms",activeRooms},{"playersOnline",humans.size()},{"botsOnline",bots.size()},
+            {"spectatorsOnline",spectators}}},
         {"buildProgress", buildProgressForPlayer(uuid)}, {"templates", std::move(templates)},
         {"allowHttpMapCovers", ConfigManager::getInstance().get().allowHttpMapCovers},
         {"stats", {{"kills", stats.kills}, {"deaths", stats.deaths}, {"assists", stats.assists},
@@ -982,18 +994,18 @@ nlohmann::json RoomManager::roomListSnapshot() const {
         auto const& host = room->hostConfig();
         auto const& meta = mDynamic.at(cfg.id).meta;
         auto const state = room->state();
-        auto const botCount = state == RoomState::Waiting || state == RoomState::Preparing || state == RoomState::Countdown
-            ? room->intendedBots() : room->playerCount() - room->humanCount();
+        auto const counts = room->population();
         net::RoomSummaryDto summary{cfg.id, host.roomCode, cfg.displayName,
             meta.id, meta.displayName, std::string(toModeCode(cfg.mode)), std::string(toString(room->state())),
-            room->hostName(), static_cast<int>(room->humanCount()), static_cast<int>(botCount),
+            room->hostName(), static_cast<int>(counts.humans), static_cast<int>(counts.bots),
             cfg.maxPlayers, !host.password.empty(), host.isPrivate, room->isRanked()};
         nlohmann::json row = summary;
         std::string joinReason;
         row["minPlayers"] = cfg.minPlayers;
         row["canJoin"] = room->canJoin(currentTick(), joinReason);
         row["allowSpectate"] = state == RoomState::InGame;
-        row["spectatorCount"] = room->spectatorCount();
+        row["spectatorCount"] = counts.spectators;
+        row["plannedBots"] = counts.plannedBots;
         row["modeName"] = toModeDisplayName(cfg.mode);
         row["presentationRevision"] = room->mapPresentation().revision;
         rooms.push_back(std::move(row));

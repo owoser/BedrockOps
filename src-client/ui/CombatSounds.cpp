@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <format>
+#include <ranges>
 #include <memory>
 #include <span>
 
@@ -26,6 +28,8 @@ bool isLocalPackPath(fs::path const& path, bool directory) {
 namespace {
 using Bytes = std::vector<unsigned char>;
 constexpr int duration = 3;
+constexpr std::array keys{"hit","kill","headshot","assist","longshot"};
+constexpr size_t zipLimit = 8*1024*1024;
 Bytes readFile(fs::path const& file, size_t limit) {
     if (!isLocalPackPath(file,false)) return {};
     std::ifstream stream(file,std::ios::binary | std::ios::ate);
@@ -55,7 +59,7 @@ struct Source {
     bool opened = false;
     explicit Source(fs::path const& p) : path(p) {
         if (!isLocalPackPath(p,false)) return;
-        data = readFile(p,8*1024*1024);
+        data = readFile(p,zipLimit);
         opened = !data.empty() && mz_zip_reader_init_mem(&zip,data.data(),data.size(),0);
     }
     ~Source() { if (opened) mz_zip_reader_end(&zip); }
@@ -136,8 +140,102 @@ std::vector<short> decode(Bytes const& b, bool ogg) {
 }
 }
 
+std::vector<CombatPack> discoverCombatPacks(fs::path const& modDir, std::string& selected) {
+    auto const sounds = modDir/"resources/client/sounds";
+    auto const included = sounds/"packs";
+    std::vector<CombatPack> packs{{"",sounds/"combat",true}};
+    if (isLocalPackPath(included,true)) {
+        for (int i=1; i<=3; ++i) {
+            auto file = included/std::format("BO-WZ{}.zip",i);
+            if (isLocalPackPath(file,false)) packs.push_back({std::format("@builtin:WZ{}",i),file,true});
+        }
+    }
+    size_t const firstLocal = packs.size();
+    auto const root = modDir/"soundpacks";
+    if (isLocalPackPath(root,true)) {
+        std::error_code ec;
+        fs::directory_iterator it(root,ec);
+        for (int n=0; !ec && it!=fs::directory_iterator{} && n<256 && packs.size()<firstLocal+32; it.increment(ec),++n) {
+            auto const& path = it->path();
+            bool const zip = path.extension()==".zip" && isLocalPackPath(path,false);
+            if (!zip && !(isLocalPackPath(path,true) && isLocalPackPath(path/"pack.json",false))) continue;
+            auto name = path.filename().u8string();
+            if (name.size()>128) continue;
+            std::string id(reinterpret_cast<char const*>(name.data()),name.size());
+            // An earlier local install may already have the exact bundled ZIP. A custom
+            // pack with the same filename but different bytes must remain selectable.
+            if (zip) {
+                auto same = std::find_if(packs.begin()+1,packs.begin()+firstLocal,[&](auto const& pack){
+                    if (path.filename()!=pack.path.filename()) return false;
+                    auto local = readFile(path,zipLimit);
+                    return !local.empty() && local==readFile(pack.path,zipLimit);
+                });
+                if (same!=packs.begin()+firstLocal) {
+                    if (selected==id) selected=same->id;
+                    continue;
+                }
+            }
+            packs.push_back({std::move(id),path,false});
+        }
+        std::sort(packs.begin()+firstLocal,packs.end(),[](auto const& a,auto const& b){return a.id<b.id;});
+    }
+    return packs;
+}
+
+namespace {
+bool writeNew(fs::path const& path, void const* bytes, size_t size) {
+    auto file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if (file==INVALID_HANDLE_VALUE) return false;
+    DWORD written{};
+    bool const ok=WriteFile(file,bytes,static_cast<DWORD>(size),&written,nullptr) && written==size;
+    return CloseHandle(file) && ok;
+}
+Bytes sampleWav(std::vector<short> const& samples) {
+    // Little-endian PCM16 on supported Windows targets, including a canonical 44-byte WAV header.
+    auto const size=static_cast<uint32_t>(samples.size()*sizeof(short));
+    Bytes data(44+size);
+    std::memcpy(data.data(),"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0",24);
+    auto put=[&](size_t offset,uint32_t v){std::memcpy(data.data()+offset,&v,4);};
+    put(4,36+size);
+    put(24,44100);
+    put(28,88200);
+    put(32,2 | (16u<<16));
+    std::memcpy(data.data()+36,"data",4);
+    put(40,size);
+    std::memcpy(data.data()+44,samples.data(),size);
+    return data;
+}
+}
+
+std::string CombatSounds::exportExample(fs::path const& root) const {
+    if (!isLocalPackPath(root,true) ||
+        std::ranges::any_of(pcm,[](auto const& clip){return clip.empty() || clip.size()>duration*44100;})) return {};
+    for (int i=1; i<=999; ++i) {
+        auto const name=std::format("BO-Example-{:02}",i);
+        auto const dir=root/name;
+        std::error_code ec;
+        if (!fs::create_directory(dir,ec)) {
+            if (ec && ec!=std::errc::file_exists) return {};
+            continue;
+        }
+        if (!isLocalPackPath(dir,true) || !fs::create_directory(dir/"sounds",ec) ||
+            !isLocalPackPath(dir/"sounds",true)) return {};
+        nlohmann::json doc{{"format",1},{"name",std::format("我的音效包 {:02}",i)},{"version","1.0"}};
+        for (size_t j=0; j<keys.size(); ++j) {
+            auto file=std::format("sounds/{}.wav",keys[j]);
+            auto wav=sampleWav(pcm[j]);
+            if (!writeNew(dir/file,wav.data(),wav.size())) return {};
+            doc["sounds"][keys[j]]=file;
+        }
+        // Publish the manifest last so a partial example is never discovered.
+        auto const manifest=doc.dump(2)+"\n";
+        return writeNew(dir/"pack.json",manifest.data(),manifest.size()) ? name : std::string{};
+    }
+    return {};
+}
+
 int CombatSounds::load(fs::path const& path, bool builtin) {
-    constexpr std::array keys{"hit","kill","headshot","assist","longshot"};
     Source source(path);
     nlohmann::json doc;
     if (!builtin) {

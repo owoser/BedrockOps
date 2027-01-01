@@ -3,7 +3,7 @@
 #include <memory>
 
 namespace gamemod_tacz::client::ui {
-enum class Cue { Hover, Tap, Confirm, Back, Error };
+enum class Cue { Hover, Tap, Confirm, Back, Error, Silent };
 
 // Owns a private mixer. No changes to Minecraft's master volume or other audio sessions.
 class MenuAudio {

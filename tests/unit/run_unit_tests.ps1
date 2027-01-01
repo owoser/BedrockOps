@@ -208,10 +208,19 @@ $sqlitePkg = Find-XmakeStaticPackage -PackagesRoot $packagesRoot -Name sqlite3 -
 $minizPkg = Find-XmakeStaticPackage -PackagesRoot $packagesRoot -Name miniz -Header 'miniz\miniz.h'
 $fmtPkg = Find-XmakeStaticPackage -PackagesRoot $packagesRoot -Name fmt -Header 'fmt\format.h'
 
+$stb = Get-ChildItem -Path (Join-Path $packagesRoot 's\stb\2025.03.14\*\include\stb\stb_vorbis.c') -File |
+    Sort-Object FullName | Select-Object -First 1
+if (-not $stb) { throw 'Missing stb 2025.03.14. Configure the client target with xmake first.' }
+
 $sources = @(
     'tests\unit\test_core.cpp',
     'tests\unit\test_throw_stock.cpp',
     'tests\unit\test_bot_flash.cpp',
+    'tests\unit\test_bot_aim.cpp',
+    'tests\unit\test_combat_sounds.cpp',
+    'src-client\ui\CombatSounds.cpp',
+    'tests\unit\test_room_forfeit_afk.cpp',
+    'tests\unit\test_spectate_flight.cpp',
     'src-server\core\Base64.cpp',
     'src-server\core\Config.cpp',
     'src-server\core\I18n.cpp',
@@ -293,6 +302,7 @@ try {
         "/I$(Join-Path $repoRoot 'src-common')",
         "/I$tempDir",
         '/imsvc', $nlohmannInc,
+        '/imsvc', $stb.Directory.Parent.FullName,
         '/imsvc', $sqlitePkg.Include,
         '/imsvc', $fmtPkg.Include,
         "/Fo$tempDir\",

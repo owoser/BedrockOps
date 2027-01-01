@@ -5,12 +5,15 @@
 #include "BotSettings.h"
 #include "covers/CoverCache.h"
 #include "integration/ClientTaczGateway.h"
+#include "ui/AfkAdminProtocol.h"
 #include "ui/BotAdminProtocol.h"
 #include "ui/CoverPreferences.h"
 #include "ui/CoverView.h"
 #include "ui/Dropdown.h"
 #include "ui/JsonView.h"
 #include "ui/LoadoutPreview.h"
+#include "ui/RosterName.h"
+#include "ui/WeaponPicker.h"
 #include "ui/TextEdit.h"
 #include "ui/TransientFeedback.h"
 #include "ui/UiRenderer.h"
@@ -65,7 +68,7 @@ using Screen = net::ScreenKind;
 using Attachments = std::vector<std::pair<std::string, std::string>>;
 bool roundDeployment(ClientSnapshot const&);
 enum class Input {
-    None, RoomCode, JoinPassword, CreatePassword, HostPassword, Search, CreateSearch, AdminSearch, AdminPrice,
+    None, RoomCode, JoinPassword, CreatePassword, HostPassword, Search, WeaponSearch, CreateSearch, AdminSearch, AdminPrice,
     LoadoutName, CoverUrl, CoverDescription, TeamRed, TeamBlue, GuardColor
 };
 constexpr bool secretInput(Input in) {
@@ -81,6 +84,7 @@ constexpr TextEditPolicy inputPolicy(Input in) {
     case Input::GuardColor:
     case Input::TeamBlue: return {7, 7, EditAlphabet::HexColor};
     case Input::Search:
+    case Input::WeaponSearch:
     case Input::AdminSearch:
     case Input::CreateSearch: return {120, 120};
     default: return {64, 64};
@@ -215,7 +219,6 @@ bool matches(std::string_view query, std::string name, std::string id = {}) {
 std::string_view slotName(std::string_view name) {
     return name.starts_with("slot_") ? name.substr(5) : name;
 }
-constexpr std::array<std::string_view, 7> weaponTypes{"rifle", "smg", "sniper", "mg", "shotgun", "pistol", "rpg"};
 constexpr int attachmentCategory = 8, otherWeaponCategory = 9;
 
 int weaponCategory(Json const& entry, std::string_view entityId) {
@@ -225,8 +228,7 @@ int weaponCategory(Json const& entry, std::string_view entityId) {
     if (category == "melee" || category == "tactical") return otherWeaponCategory;
     auto type = str(entry, "weaponType");
     if (type.empty() && !entityId.empty()) type = ClientTaczGateway::getInstance().classifyWeaponType(entityId);
-    auto const it = std::ranges::find(weaponTypes, type);
-    return it == weaponTypes.end() ? otherWeaponCategory : 1 + static_cast<int>(it - weaponTypes.begin());
+    return weapon_picker::typeIndex(type);
 }
 
 bool activeRoomState(std::string_view state) {
@@ -477,7 +479,7 @@ struct ClientUiHost::Impl {
     bool teamPickerOpen = false, waitingCatalogRequested = false, waitingLoadoutPane = false, waitingPresets = false;
     std::string waitingRoomId, pendingTeamChoice, sentTeamChoice;
     std::uint64_t teamChoiceFeedbackSeq = 0;
-    ClientClock::time_point teamChoiceDeadline{};
+    ClientClock::time_point teamChoiceDeadline{}, hubRefreshDue{};
     Rect waitingRosterBounds{}, createMapBounds{};
     int createMapOffset = 0, createMapLimit = 0;
     int waitingRosterOffset = 0, waitingRosterLimit = 0, respawnCooldownPeak = 0;
@@ -561,6 +563,8 @@ struct ClientUiHost::Impl {
             return roomCode;
         case Input::Search:
             return search;
+        case Input::WeaponSearch:
+            return weaponFilters[loadoutPicker == 1 ? 1 : 0].query;
         case Input::CreateSearch:
             return createSearch;
         case Input::CoverUrl:
@@ -898,6 +902,7 @@ struct ClientUiHost::Impl {
         if (!requests) return;
         switch (next) {
         case Screen::PlayerHub:
+            hubRefreshDue = ClientClock::now() + 5s;
             room(Room::RequestList);
             eco(Eco::RequestInventory);
             requestReportsOverview();
@@ -967,7 +972,7 @@ struct ClientUiHost::Impl {
         Rect hot{};
         if (dropdown.id.empty()) for (auto it = targets.rbegin(); it != targets.rend(); ++it) {
             if (!it->rect.contains(r.mouse)) continue;
-            if (!it->clickText) hot = it->rect;
+            if (!it->clickText && it->sound!=Cue::Silent) hot = it->rect;
             break;
         }
         if (hot.x != fx.over.x || hot.y != fx.over.y || hot.w != fx.over.w || hot.h != fx.over.h) {
@@ -1221,6 +1226,9 @@ struct ClientUiHost::Impl {
                        focusedDropdown.empty() && isInActiveMatch(*session.snapshot())) {
                 tab = true;
             } else if (code == shortcuts.key[Shortcuts::Throwable] && dialog == Dialog::None && focused == Input::None &&
+                       focusedDropdown.empty() && session.snapshot()->hud.phase == net::HudPhase::Spectating) {
+                room(Room::SpectateCycle);
+            } else if (code == shortcuts.key[Shortcuts::Throwable] && dialog == Dialog::None && focused == Input::None &&
                        focusedDropdown.empty() && isInActiveMatch(*session.snapshot()) &&
                        boolean(session.snapshot()->host, "allowThrowables", true) &&
                        boolean(session.snapshot()->host, "throwablesAvailable", true)) {
@@ -1262,7 +1270,8 @@ struct ClientUiHost::Impl {
             auto ci = inspecting ? ll::service::bedrock::getClientInstance() : nullptr;
             // TaCZ must receive both halves of Z and ESC while its own scene is open.
             if (snap->accepted && (!inspecting || (ci && ci->getMouseGrabbed() && gameScene(*ci)))) {
-                if (code == shortcuts.key[Shortcuts::Throwable] &&
+                bool const spectating = snap->hud.phase == net::HudPhase::Spectating;
+                if (code == shortcuts.key[Shortcuts::Throwable] && !spectating &&
                     (!isInActiveMatch(*snap) || !field(snap->hud.objective, "throwables").is_object())) {
                     if (held) forwardedKeys[index] = true;
                     return;
@@ -1274,6 +1283,8 @@ struct ClientUiHost::Impl {
                     openPreferences();
                 } else if (code == shortcuts.key[Shortcuts::Scores]) {
                     tab = true;
+                } else if (code == shortcuts.key[Shortcuts::Throwable] && spectating) {
+                    room(Room::SpectateCycle);
                 } else if (code == shortcuts.key[Shortcuts::Throwable] && inMatch &&
                            boolean(snap->host, "allowThrowables", true) &&
                            boolean(snap->host, "throwablesAvailable", true)) {

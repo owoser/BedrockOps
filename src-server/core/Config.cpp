@@ -236,6 +236,7 @@ void to_json(nlohmann::json& j, PluginConfig const& cfg) {
         {"nameTags", cfg.nameTags},
         {"teamAppearance", cfg.teamAppearance},
         {"botSettings", cfg.botSettings},
+        {"afkSettings", cfg.afkSettings},
     };
 }
 
@@ -252,6 +253,11 @@ void from_json(nlohmann::json const& j, PluginConfig& cfg) {
         auto settings = BotSettings::read(*bot, true);
         if (!settings) throw std::invalid_argument("Invalid botSettings");
         cfg.botSettings = *settings;
+    }
+    if (auto const afk = j.find("afkSettings"); afk != j.end()) {
+        auto settings = AfkSettings::read(*afk, true);
+        if (!settings) throw std::invalid_argument("Invalid afkSettings");
+        cfg.afkSettings = *settings;
     }
     detail::jsonReadValue(j, "schemaVersion", cfg.schemaVersion);
     detail::jsonReadValue(j, "commandPrefix", cfg.commandPrefix);
@@ -333,6 +339,7 @@ bool ConfigManager::load(std::filesystem::path const& path, std::string* outErro
     mDocument = std::move(document);
     ++mAppearanceRevision;
     ++mBotSettingsRevision;
+    ++mAfkSettingsRevision;
     ++mReserveRevision;
     return true;
 }
@@ -438,6 +445,29 @@ bool ConfigManager::setBotSettings(std::uint64_t expected, BotSettings settings,
     mDocument = std::move(*document);
     mConfig.botSettings = settings;
     ++mBotSettingsRevision;
+    return true;
+}
+
+bool ConfigManager::setAfkSettings(std::uint64_t expected, AfkSettings settings, std::string& error) {
+    error.clear();
+    if (!expected || expected != mAfkSettingsRevision || !settings.valid()) {
+        error = "挂机设置无效，或配置已变化，请重新打开";
+        return false;
+    }
+    // Only patch the afkSettings group. Never flush defaults, unrelated in-memory edits or stale disk values.
+    auto document = JsonStorage::readJsonFile(mPath);
+    if (!document || *document != mDocument) {
+        error = "磁盘配置已变化或无法读取，请核对后重载";
+        return false;
+    }
+    document->update({{"afkSettings", settings}}, true);
+    if (!JsonStorage::writeJsonAtomic(mPath, *document)) {
+        error = "未能写入服务器配置，原设置保持不变";
+        return false;
+    }
+    mDocument = std::move(*document);
+    mConfig.afkSettings = std::move(settings);
+    ++mAfkSettingsRevision;
     return true;
 }
 

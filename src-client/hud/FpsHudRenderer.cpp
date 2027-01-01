@@ -4,6 +4,7 @@
 
 #include "integration/ClientTaczGateway.h"
 #include "ui/JsonView.h"
+#include "ui/RosterName.h"
 #include "ui/UiRenderer.h"
 
 #include <algorithm>
@@ -351,7 +352,6 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
     float const extent = layout.split ? layout.tape * .5f + (ffa ? 174.f : 87.f)
                                       : std::max(ffa ? 230.f : 114.f, layout.tape * .5f);
     float const freeWidth = r.width * .5f - std::min(extent, layout.available * .5f) - 15;
-    auto name = [](bool bot, std::string const& player) { return (bot ? "[机器人] " : "") + player; };
     if (freeWidth < w && std::any_of(s.feed.begin(), s.feed.end(), [&](auto const& item) {
             if (now - item.received >= 5s) return false;
             auto const& gateway = ClientTaczGateway::getInstance();
@@ -359,8 +359,8 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
             float const scale = hud::combatFeedIconScale(item.gunId, type);
             auto const row = hud::combatFeedLayout(
                 w, std::min(23.f, std::max(9.f, w * .14f)), scale, item.headshot || item.wallbang,
-                r.textWidth(name(item.killerBot, item.killer), .79f, 15),
-                r.textWidth(name(item.victimBot, item.victim), .79f, 15));
+                r.textWidth(rosterName(item.killerBot, item.killer), .79f, 15),
+                r.textWidth(rosterName(item.victimBot, item.victim), .79f, 15));
             return row.requiredWidth > freeWidth;
         })) {
         float bottom = ffa ? 71.f : 48.f;
@@ -395,8 +395,8 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
         auto const rightColor = !ffa ? teamColor(item.victimTeam) : killed ? mint : scored ? coral : slate;
         float const right = r.width - 7 + offset;
         if (involved) r.fill({right + 2, y + 2, 2, 11}, faded(killed ? coral : mint, a));
-        auto const killer = (item.killerBot ? "[机器人] " : "") + item.killer;
-        auto const victim = (item.victimBot ? "[机器人] " : "") + item.victim;
+        auto const killer = rosterName(item.killerBot, item.killer);
+        auto const victim = rosterName(item.victimBot, item.victim);
         bool const mark = item.headshot || item.wallbang;
         auto const& gateway = ClientTaczGateway::getInstance();
         bool const throwable = item.gunId.starts_with("bedrock_throw:");
@@ -438,11 +438,11 @@ void drawFeed(UiRenderer& r, ClientSnapshot const& s, ClientClock::time_point no
         y += 17 * (p.motion ? 1 - smooth((t - 4.805f) / .195f) : 1.f);
     }
 }
-void drawScoreboard(UiRenderer& r, ScoreboardSnapshot const& scoreboard) {
-    if (scoreboard.roomCode.empty() && scoreboard.rows.empty()) return;
+bool drawScoreboard(UiRenderer& r, ScoreboardSnapshot const& scoreboard) {
+    if (scoreboard.roomCode.empty() && scoreboard.rows.empty()) return false;
     float const w = std::min(590.f, r.width - 24), h = std::min(335.f, r.height - 26), x = (r.width - w) * .5f,
                 y = (r.height - h) * .5f;
-    if (w < 175 || h < 105) return;
+    if (w < 175 || h < 105) return false;
     r.fill({0, 0, r.width, r.height}, {0, 0, 0, .44f});
     r.fill({x, y, w, h}, {.07f, .09f, .11f, .91f});
     r.fill({x, y, w, 2}, Cyan);
@@ -466,7 +466,7 @@ void drawScoreboard(UiRenderer& r, ScoreboardSnapshot const& scoreboard) {
         constexpr float rowH = 12.f;
         bool const showColumns = t.h >= 27.f + rowH;
         if (showColumns) {
-            r.text({t.x + 3, t.y + 14, nameW - 3, rowH}, "干员", Muted);
+            r.text({t.x + 3, t.y + 14, nameW - 3, rowH}, "玩家", Muted);
             constexpr std::string_view cols[]{"击杀", "死亡", "助攻", "爆头", "得分", "延迟"};
             constexpr std::string_view shortCols[]{"杀", "死", "助", "头", "分", "延"};
             for (int i = 0; i < 6; ++i)
@@ -489,7 +489,7 @@ void drawScoreboard(UiRenderer& r, ScoreboardSnapshot const& scoreboard) {
             r.fill({t.x, rowY, t.w, rowH - 1},
                    row.isSelf ? Color{.13f, .25f, .25f, .9f} : faded(index % 2 ? Back : Card, .7f));
             auto const label = (ffa ? std::to_string(index + 1) + " " : std::string{}) + (row.isHost ? "★ " : "") +
-                               (row.isBot ? "[机器人] " : "") + row.name;
+                               rosterName(row.isBot, row.name);
             r.text({t.x + 3, rowY, nameW - 5, rowH}, label, row.alive ? White : Muted);
             int const values[]{row.kills, row.deaths, row.assists, row.headshots, row.score};
             for (int i = 0; i < 5; ++i)
@@ -520,6 +520,7 @@ void drawScoreboard(UiRenderer& r, ScoreboardSnapshot const& scoreboard) {
         table({x + 13 + tw, y + 30, tw, teamH}, "蓝队", Blue, 2);
         if (spectators) table({x + 7, y + 30 + teamH, w - 14, spectatorH}, "观战 / 未分队", Muted, 3);
     }
+    return true;
 }
 } // namespace
 
@@ -924,15 +925,28 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
         return;
     }
     if (modal && !p.overlayWithModal) return;
-    float const metricsBottom = drawMetrics(r, s, p, mFps);
     if (s.hud.phase < net::HudPhase::Countdown) {
+        drawMetrics(r, s, p, mFps);
         resetFfa();
         return;
     }
     // A correlated personal end scene is owned by ClientUiHost. Keep the compact legacy result for
     // observers or when no personal receipt arrived; do not resurrect it after an explicit skip.
     bool const personalEnding = s.hud.phase == net::HudPhase::MatchEnd && s.settlement.payload;
+    // Text draws above translucent panels on some GUI scales. Give a visible scoreboard its own frame.
+    if (scoreboardHeld && !modal && !personalEnding && drawScoreboard(r, s.scoreboard)) {
+        mThrowableId.clear();
+        mThrowableOtherId.clear();
+        return;
+    }
+    float const metricsBottom = drawMetrics(r, s, p, mFps);
     if (!personalEnding) drawTop(r, s.hud, p, now);
+    if (!modal && !scoreboardHeld && s.hud.phase == net::HudPhase::Spectating) {
+        bool const following = data::boolean(s.hud.objective, "following");
+        auto const hint = std::format("{}  ·  [{}] 切换视角", following ? "跟随观战" : "自由飞行", throwableKey);
+        float const w = std::min(r.width - 12.f, r.textWidth(hint, 1.f, 15.f) + 22.f);
+        if (w > 0.f) r.drawBadge({(r.width - w) * .5f, r.height - 66.f, w, 15.f}, hint, Cyan);
+    }
     if (!modal && !scoreboardHeld && !s.hud.spectator && s.hud.phase == net::HudPhase::InGame) {
         auto const ticks = data::integer(s.hud.objective, "protectionTicks");
         float const left = ticks * .05f - std::chrono::duration<float>(now - s.hud.received).count();
@@ -1024,6 +1038,5 @@ void FpsHudRenderer::draw(ui::UiRenderer& r, ClientSnapshot const& s, HudPrefere
                    "×");
         }
     }
-    if (scoreboardHeld && !modal && !personalEnding) drawScoreboard(r, s.scoreboard);
 }
 } // namespace gamemod_tacz::client

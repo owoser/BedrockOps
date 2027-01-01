@@ -126,7 +126,13 @@ private:
     std::function<void(Player&)> mBeforeInventoryReset;
     std::function<void()> mOnRoomsChanged;
     bool mRoomsChanged = false;
-    using PublishedRoomState = std::tuple<RoomState, std::size_t, GameModeType, bool>;
+    struct PublishedRoomState {
+        RoomState state;
+        RoomPopulation population;
+        GameModeType mode;
+        bool isPrivate;
+        bool operator==(PublishedRoomState const&) const = default;
+    };
     std::unordered_map<std::string, PublishedRoomState> mPublishedRooms;
 };
 

@@ -328,6 +328,11 @@ size_t Room::humanCount() const noexcept {
     return std::ranges::count_if(mPlayers, [](auto const& entry) { return !entry.second.isBot; });
 }
 
+RoomPopulation Room::population() const noexcept {
+    return roomPopulation(mState, playerCount(), humanCount(), spectatorCount(),
+                          usesPlannedBots(mState) ? intendedBots() : 0);
+}
+
 size_t Room::minimumHumans() const noexcept {
     return requiredHumans(mConfig.minPlayers, intendedBots());
 }
@@ -459,6 +464,7 @@ nlohmann::json Room::waitingSnapshot(std::string const& uuid) const {
     std::sort(members.begin(), members.end(), [](auto const& a, auto const& b) { return a.uuid < b.uuid; });
     auto const* member = findPlayer(uuid);
     bool const canRespawn = canRespawnControl(member);
+    auto const counts = population();
     auto const* loadout = member ? &(member->pendingRespawnLoadout.empty()
         ? member->activeLoadoutRef : member->pendingRespawnLoadout) : nullptr;
     return {{"roomId", mConfig.id}, {"roomCode", mHostConfig.roomCode}, {"roomName", mConfig.displayName},
@@ -467,6 +473,8 @@ nlohmann::json Room::waitingSnapshot(std::string const& uuid) const {
             {"canRespawnControl", canRespawn}, {"respawnReady", canRespawn && mLastTick >= member->respawnAtTick},
             {"respawnCooldownSec", canRespawn ? respawnCooldownSeconds(member->respawnAtTick, mLastTick) : 0},
             {"mode", toModeCode(mConfig.mode)}, {"modeName", toModeDisplayName(mConfig.mode)}, {"members", members}, {"isHost", isHost(uuid)},
+            {"playerCount", counts.humans}, {"botCount", counts.bots}, {"plannedBots", counts.plannedBots},
+            {"spectatorCount", counts.spectators},
             {"maxPlayers", mConfig.maxPlayers}, {"minPlayers", mConfig.minPlayers},
             {"team", teamName(member ? member->team : TeamId::Spectator)},
             {"loadoutSlot", loadout ? customSlot(*loadout).value_or(0) : 0},
@@ -690,7 +698,7 @@ void Room::admitPreparedBots(uint64_t tick) {
         member.team = bot.team;
         member.ready = true;
         member.isBot = true;
-        member.lastActiveTick = tick;
+        resetPlayerAfkTracking(member, tick);
         member.membershipGeneration = ++mMembershipGeneration;
         mPlayers.emplace(member.uuid, std::move(member));
     }
@@ -795,7 +803,7 @@ bool Room::addPlayer(Player& player, uint64_t currentTick, std::string& outError
     rp.uuid = uuid;
     rp.name = player.getRealName();
     rp.xuid = player.getXuid();
-    rp.lastActiveTick = currentTick;
+    resetPlayerAfkTracking(rp, currentTick);
     if (mDb) {
         if (auto const pref = mDb->getPreference(uuid); pref && usableLoadout(uuid, pref->lastLoadoutRef)) {
             rp.activeLoadoutRef = pref->lastLoadoutRef;
@@ -1072,7 +1080,7 @@ bool Room::selectTeam(Player& player, TeamId team, uint64_t currentTick, std::st
 
     rp->team = team;
     rp->ready = false;
-    rp->lastActiveTick = currentTick;
+    resetPlayerAfkTracking(*rp, currentTick);
     giveWaitingToolbar(player, *rp);
     refreshAllHuds(player.getLevel(), currentTick);
     return true;
@@ -1121,7 +1129,7 @@ bool Room::toggleReady(Player& player, uint64_t currentTick, std::string& outErr
     }
 
     rp->ready = !rp->ready;
-    rp->lastActiveTick = currentTick;
+    resetPlayerAfkTracking(*rp, currentTick);
     auto& level = player.getLevel();
     if (cancelCountdown) {
         cancelBotPreparation();
@@ -1361,13 +1369,6 @@ void Room::beginMatch(Level& level, uint64_t currentTick) {
     mEmptyTeamSinceTick.reset();
     mDepartedPlayers.clear();
     mMatchStartRealPlayers = humanCount();
-    auto const hasHumanOn = [&](TeamId team) {
-        return std::ranges::any_of(mPlayers, [team](auto const& entry) {
-            return !entry.second.isBot && entry.second.team == team;
-        });
-    };
-    mMatchStartedWithHumansOnBothTeams = isTeamMode(mConfig.mode)
-        && hasHumanOn(TeamId::Red) && hasHumanOn(TeamId::Blue);
     mRankedMatch = !mHostConfig.isPrivate && mMatchStartRealPlayers >= 2;
     mMatchId = 0;
     mReservedMatchId = 0;
@@ -1521,7 +1522,7 @@ void Room::spawnPlayerIntoMatch(Level& level, Player& player, RoomPlayer& rp, ui
     rp.pendingRespawnLoadout.clear();
     rp.recentDamagers.clear();
     rp.lastDamagedTick = currentTick;
-    rp.lastActiveTick = currentTick;
+    resetPlayerAfkTracking(rp, currentTick);
     rp.outOfBoundsSinceTick = 0;
     healAndFeed(player);
     setRespawnPhysics(player, false);
@@ -1656,7 +1657,7 @@ void Room::clearSpawnProtection(std::string const& uuid) {
 }
 
 void Room::markPlayerActive(std::string const& uuid, uint64_t currentTick) {
-    if (auto* rp = findPlayer(uuid)) rp->lastActiveTick = currentTick;
+    if (auto* rp = findPlayer(uuid); rp && !rp->isBot) resetPlayerAfkTracking(*rp, currentTick);
 }
 
 void Room::handlePlayerLethalHit(
@@ -1819,49 +1820,52 @@ std::vector<Player const*> Room::collectAliveEnemies(Level& level, RoomPlayer co
 }
 
 void Room::checkDepartureOutcome(Level& level, uint64_t currentTick) {
-    int red = 0, blue = 0, redReal = 0, blueReal = 0, realCount = 0, total = 0;
+    RosterPresence roster{};
     std::string const* remainingHuman = nullptr;
     for (auto const& [uuid, member] : mPlayers) {
         // Dead players, including staged JIP and intermission players, are still competitors.
+        // Spectators live outside mPlayers and therefore never keep a match running.
         if (!isEligibleParticipant(member.team) || !onlinePlayer(level, member)) continue;
-        ++total;
-        if (member.team == TeamId::Red) ++red;
-        if (member.team == TeamId::Blue) ++blue;
+        ++roster.total;
+        if (member.team == TeamId::Red) ++roster.redTotal;
+        if (member.team == TeamId::Blue) ++roster.blueTotal;
         if (member.isBot) continue;
-        ++realCount;
-        if (member.team == TeamId::Red) ++redReal;
-        if (member.team == TeamId::Blue) ++blueReal;
+        ++roster.humans;
         remainingHuman = &uuid;
     }
 
     bool const teamMode = isTeamMode(mConfig.mode);
-    if (realCount == 0) {
-        beginEnding(level, {TeamId::None, teamMode ? "双方均无在线玩家" : "无在线玩家", {}, false}, currentTick,
-                    teamMode ? "combat.match.no_online_teams" : "combat.match.no_online_players");
+    auto const kind = rosterForfeitKind(teamMode, roster);
+    if (kind == RosterForfeitKind::None) {
+        mEmptyTeamSinceTick.reset();
         return;
     }
-
-    TeamId emptyTeam = TeamId::None;
-    if (teamMode) {
-        if (red == 0 || (mMatchStartedWithHumansOnBothTeams && redReal == 0)) emptyTeam = TeamId::Red;
-        else if (blue == 0 || (mMatchStartedWithHumansOnBothTeams && blueReal == 0)) emptyTeam = TeamId::Blue;
-    }
-    bool const lostCompetition = teamMode ? emptyTeam != TeamId::None
-        : total <= 1 || (mMatchStartRealPlayers >= 2 && realCount == 1);
-    if (!lostCompetition) {
-        mEmptyTeamSinceTick.reset();
+    if (kind == RosterForfeitKind::NoHumans) {
+        beginEnding(level, {TeamId::None, teamMode ? "双方均无在线玩家" : "无在线玩家", {}, false}, currentTick,
+                    teamMode ? "combat.match.no_online_teams" : "combat.match.no_online_players");
         return;
     }
     if (!mEmptyTeamSinceTick) mEmptyTeamSinceTick = currentTick;
     if (elapsed(currentTick, *mEmptyTeamSinceTick) < toTicks(mConfig.rules.emptyTeamForfeitSec)) return;
 
-    if (!teamMode) {
-        beginEnding(level, {TeamId::None, "其余玩家均已掉线/退出", *remainingHuman}, currentTick,
-                    "combat.match.other_players_left");
-    } else if (emptyTeam == TeamId::Red) {
+    if (kind == RosterForfeitKind::OtherPlayersLeft) {
+        beginEnding(level, {TeamId::None, "其余玩家均已掉线/退出", *remainingHuman},
+                    currentTick, "combat.match.other_players_left");
+    } else if (kind == RosterForfeitKind::RedTeamLeft) {
         beginEnding(level, {TeamId::Blue, "红队全员掉线/退出"}, currentTick, "combat.match.red_team_left");
     } else {
         beginEnding(level, {TeamId::Red, "蓝队全员掉线/退出"}, currentTick, "combat.match.blue_team_left");
+    }
+}
+
+void Room::refreshAfkSettings(uint64_t currentTick) {
+    auto const& settings = ConfigManager::getInstance().get().afkSettings;
+    if (mAppliedAfkSettings == settings) return;
+    mAppliedAfkSettings = settings;
+    // Apply the new policy from a clean slate so editing the global value cannot
+    // immediately remove every currently idle player.
+    for (auto& [_, rp] : mPlayers) {
+        if (!rp.isBot) resetPlayerAfkTracking(rp, currentTick);
     }
 }
 
@@ -1986,7 +1990,6 @@ void Room::beginEnding(Level& level, MatchOutcome const& outcome, uint64_t curre
     mLastEndingReason = outcome.reason;
     mLastEndingReasonKey = reasonKey;
     mMatchStartRealPlayers = 0;
-    mMatchStartedWithHumansOnBothTeams = false;
     mEmptyTeamSinceTick.reset();
     Roster contenders = mDepartedPlayers;
     for (auto const& [uuid, member] : mPlayers) contenders.insert_or_assign(uuid, member);
@@ -2162,7 +2165,6 @@ void Room::shutdownReturnAll(Level* level) {
     mCountdownRemainingTicks = 0;
     mMatchStartTick = 0;
     mMatchStartRealPlayers = 0;
-    mMatchStartedWithHumansOnBothTeams = false;
     mEndingRemainingTicks = 0;
     mEmptyTeamSinceTick.reset();
     mLastHudRefreshTick = 0;
@@ -2214,6 +2216,7 @@ void Room::tick(Level& level, uint64_t currentTick) {
         break;
     }
     case RoomState::InGame: {
+        refreshAfkSettings(currentTick);
         // Check roster loss even during SND intermission, before mode objectives or round restart.
         checkDepartureOutcome(level, currentTick);
         if (mState != RoomState::InGame) break;
@@ -2298,12 +2301,47 @@ void Room::tick(Level& level, uint64_t currentTick) {
             }
             if (!periodic) continue;
 
-            auto const movement = player->getVelocity();
-            if (movement.x * movement.x + movement.z * movement.z > 0.0025f) rp.lastActiveTick = currentTick;
-            if (!rp.isBot && mConfig.rules.afkKickSec > 0 && elapsed(currentTick, rp.lastActiveTick) >= toTicks(mConfig.rules.afkKickSec)) {
-                player->sendMessage("§e[基岩行动] 长时间未操作，已退出对局。");
-                departures.emplace_back(uuid, player);
-                continue;
+            auto const& policy = mAppliedAfkSettings;
+            if (policy.enabled && !rp.isBot && isAfkEligible(mState == RoomState::InGame, canPlayerFight(rp),
+                    rp.isBot, rp.alive, rp.nativeRespawn.pending, SpectateManager::getInstance().isSpectating(uuid))) {
+                auto const& rotation = player->getRotation();
+                bool viewActivity = false;
+                if (!rp.hasActivityViewSample) {
+                    rp.activityViewYaw = rotation.y;
+                    rp.activityViewPitch = rotation.x;
+                    rp.hasActivityViewSample = true;
+                } else {
+                    viewActivity = hasMeaningfulViewChange(rp.activityViewYaw, rp.activityViewPitch,
+                                                           rotation.y, rotation.x);
+                }
+                auto const movement = player->getVelocity();
+                bool const moving = movement.x * movement.x + movement.z * movement.z > 0.0025f;
+                bool const reloading = TaczGateway::botIsReloading(*player);
+                if (moving || viewActivity || reloading) {
+                    resetPlayerAfkTracking(rp, currentTick);
+                    rp.activityViewYaw = rotation.y;
+                    rp.activityViewPitch = rotation.x;
+                    rp.hasActivityViewSample = true;
+                }
+                uint64_t const idleTicks = elapsed(currentTick, rp.lastActiveTick);
+                auto const afk = evaluateAfkIdle(policy.enabled, policy.kick, policy.warn, idleTicks,
+                                                 policy.timeoutSec, policy.warningSec, rp.afkNoticeStage);
+                if (afk.action == AfkAction::Warn) {
+                    rp.afkNoticeStage = AfkNoticeStage::Warned;
+                    auto const locale = i18n::playerLocale(*player);
+                    player->sendMessage("§e[基岩行动] " + (policy.kick
+                        ? i18n::trfLocale("combat.match.afk_warning", locale, afk.remainingSec)
+                        : i18n::tr("combat.match.afk_reminder", locale)));
+                } else if (afk.action == AfkAction::ExpiredNotice) {
+                    rp.afkNoticeStage = AfkNoticeStage::Expired;
+                    player->sendMessage("§e[基岩行动] " + i18n::tr("combat.match.afk_expired", i18n::playerLocale(*player)));
+                } else if (afk.action == AfkAction::Remove) {
+                    rp.afkNoticeStage = AfkNoticeStage::Expired;
+                    player->sendMessage("§e[基岩行动] "
+                        + i18n::tr("combat.match.afk_removed", i18n::playerLocale(*player)));
+                    departures.emplace_back(uuid, player);
+                    continue;
+                }
             }
 
             if (mConfig.bounds.enabled && !mConfig.bounds.contains(playerLocation(*player))) {
@@ -2533,6 +2571,7 @@ void Room::refreshPlayerHud(Player& player, RoomPlayer const& rp, uint64_t curre
         data["endingReason"] = endingReason(locale);
     }
     if (phase == HudPhase::InGame && rp.alive) mThrows.hud(data, rp);
+    if (phase == HudPhase::Spectating) data["following"] = SpectateManager::getInstance().isFollowing(rp.uuid);
     hud.objectiveJson = data.dump();
     (void)gateway.sendHudMatchState(player, hud);
 

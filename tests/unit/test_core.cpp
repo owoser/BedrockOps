@@ -2,6 +2,8 @@
 #include "ui/TextEdit.h"
 #include "ui/TransientFeedback.h"
 #include "ui/BotAdminProtocol.h"
+#include "ui/AfkAdminProtocol.h"
+#include "ui/WeaponPicker.h"
 #include "bot/BotPolicy.h"
 #include "armory/LoadoutPreviewRules.h"
 #include "combat/ShotAttribution.h"
@@ -77,6 +79,16 @@ void testBotFlashStrongHoldAndRecovery();
 void testBotFlashWeakDelayDoesNotAccumulate();
 void testBotFlashDurationAndReset();
 void testBotFlashQueryFailure();
+void testBotAimViewConeAndAngles();
+void testBotAimTurnRateAndShortestArc();
+void testBotAimFireToleranceAndScatter();
+void testSpectateFlightPolicy();
+void testCombatSoundsBuiltinC1AndWZ1To3(std::filesystem::path const&);
+void testCombatSoundsDiscoverDedupAndReload(std::filesystem::path const&);
+void testCombatSoundsExportExampleAndPcmRoundTrip(std::filesystem::path const&);
+void testRoomPopulationByPhase();
+void testRoomForfeitPreservesAiMatchesAndStopsWithoutHumans();
+void testRoomAfkWarningKickAndResetPolicy();
 
 // DirtyBlockTracker treats states as opaque identities; no Bedrock Block is linked in L0.
 class Block {};
@@ -4251,6 +4263,7 @@ void testPlayerCenterRankingsAndIneligibleHistory() {
 #include "r12_notice.inl"
 #include "r12_nav.inl"
 #include "r13_product_commerce.inl"
+#include "afk_settings.inl"
 
 void testR12Routing() {
     RoomConfig cfg;
@@ -4333,6 +4346,56 @@ int wmain(int argc, wchar_t const* const* argv) {
         {"bot_flash_weak_delay_does_not_accumulate", testBotFlashWeakDelayDoesNotAccumulate},
         {"bot_flash_duration_and_reset", testBotFlashDurationAndReset},
         {"bot_flash_query_failure", testBotFlashQueryFailure},
+        {"loadout_slot_and_weapon_filters", [] {
+            using namespace gamemod_tacz::client::ui::weapon_picker;
+            CHECK(fitsSlot("primary", false, typeIndex("pistol")));
+            CHECK(!fitsSlot("primary", true, typeIndex("pistol")));
+            CHECK(fitsSlot("secondary", true, typeIndex("smg")));
+            CHECK(!fitsSlot("secondary", false, typeIndex("smg")));
+            CHECK(!fitsSlot("rpg", false, 7));
+            CHECK(!fitsSlot("attachment", true, 8));
+            CHECK(fitsSlot("", false, 1));
+            CHECK(!fitsSlot("", true, 1));
+            CHECK(fitsSlot("", true, 6));
+            CHECK(typeIndex("dmr") == typeIndex("sniper"));
+            CHECK(typeIndex("lmg") == typeIndex("mg"));
+            Filter filter;
+            CHECK(filter.accepts(typeIndex("custom"), false));
+            filter.category = filterIndex(typeIndex("rifle"));
+            CHECK(filter.accepts(typeIndex("rifle"), false));
+            CHECK(!filter.accepts(typeIndex("sniper"), true));
+            filter.unlockedOnly = true;
+            CHECK(!filter.accepts(typeIndex("rifle"), false));
+            CHECK(filter.accepts(typeIndex("rifle"), true));
+            filter.category = labels.size() - 1;
+            CHECK(filter.accepts(typeIndex("custom"), true));
+            CHECK(!filter.accepts(typeIndex("shotgun"), true));
+        }},
+        {"loadout_equipped_unlocked_then_locked", [] {
+            using namespace gamemod_tacz::client::ui::weapon_picker;
+            std::vector<Choice> rows{{0, false, false}, {1, true, false}, {2, false, true},
+                                     {3, true, true}, {4, true, false}, {5, false, false}};
+            sortChoices(rows);
+            std::array<std::size_t, 6> const expected{3, 1, 4, 0, 2, 5};
+            for (std::size_t i = 0; i < rows.size(); ++i) CHECK(rows[i].index == expected[i]);
+            rows.clear();
+            sortChoices(rows);
+            CHECK(rows.empty());
+        }},
+        {"bot_aim_view_cone_and_angles", testBotAimViewConeAndAngles},
+        {"bot_aim_turn_rate_and_shortest_arc", testBotAimTurnRateAndShortestArc},
+        {"bot_aim_fire_tolerance_and_scatter", testBotAimFireToleranceAndScatter},
+        {"spectate_flight_policy", testSpectateFlightPolicy},
+        {"combat_sounds_bundled", [] { testCombatSoundsBuiltinC1AndWZ1To3(gRepoRoot); }},
+        {"combat_sounds_discovery", [] { testCombatSoundsDiscoverDedupAndReload(gRepoRoot); }},
+        {"combat_sounds_export", [] { testCombatSoundsExportExampleAndPcmRoundTrip(gRepoRoot); }},
+        {"room_population_by_phase", testRoomPopulationByPhase},
+        {"room_forfeit_ai_presence", testRoomForfeitPreservesAiMatchesAndStopsWithoutHumans},
+        {"room_afk_warning_kick_reset", testRoomAfkWarningKickAndResetPolicy},
+        {"afk_settings_wire", afk_settings_tests::afkSettingsWireContract},
+        {"afk_settings_persistence", afk_settings_tests::afkSettingsPersistenceAndCas},
+        {"afk_settings_requests", afk_settings_tests::afkAdminRequestContract},
+        {"server_list_population", testServerListPopulation},
         {"r12_notice_announcements", testR12BotNoticeAnnouncementFilter},
         {"r12_notice_ownership", testR12BotNoticeIdentityLifecycle},
         {"r12_notice_console", testR12BotNoticeConsoleFilter},

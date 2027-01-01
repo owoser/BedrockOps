@@ -2,10 +2,41 @@
 import json
 import re
 import sys
+import zipfile
+import wave
 from pathlib import Path
 from string import Template
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+WZ_PACKS = {f"client/sounds/packs/BO-WZ{i}.zip" for i in (1, 2, 3)}
+
+
+def verify_audio(mod: Path) -> None:
+    root = mod / "resources/client/sounds"
+    for name in ("tick", "tap", "go", "back", "error"):
+        path = root / f"{name}.wav"
+        with wave.open(str(path), "rb") as clip:
+            if (clip.getparams()[:3] != (1, 2, 44100) or not 0 < clip.getnframes() <= 22050
+                    or path.read_bytes()[36:40] != b"data" or path.stat().st_size != 44 + 2 * clip.getnframes()):
+                raise ValueError(f"Invalid interface sound: {name}")
+    events = ("hit", "kill", "headshot", "assist", "longshot")
+    for pack in WZ_PACKS:
+        with zipfile.ZipFile(mod / "resources" / pack) as archive:
+            names = ["pack.json", *(f"sounds/{key}.wav" for key in events)]
+            if sorted(archive.namelist()) != sorted(names) or any(
+                member.file_size > 1024 * 1024 for member in archive.infolist()
+            ):
+                raise ValueError(f"Unexpected contents in {pack}")
+            doc = json.loads(archive.read("pack.json"))
+            if doc.get("format") != 1 or doc.get("sounds") != dict(zip(events, names[1:])):
+                raise ValueError(f"Invalid event mapping in {pack}")
+            for name in names[1:]:
+                with archive.open(name) as src, wave.open(src, "rb") as clip:
+                    if (clip.getparams()[:3] != (1, 2, 44100) or not 0 < clip.getnframes() <= 132300
+                            or len(clip.readframes(clip.getnframes())) != 2 * clip.getnframes()):
+                        raise ValueError(f"Invalid clip {pack}/{name}")
 
 
 def verify(side: str, mod: Path) -> None:
@@ -27,6 +58,7 @@ def verify(side: str, mod: Path) -> None:
     }
     allowed = {".lang", ".json", ".png"}
     if side == "client":
+        verify_audio(mod)
         allowed.update({".txt", ".wav"})
         for name in ("icons", "sounds", "branding"):
             paths[f"resources/client/{name}"] = f"client/{name}"
@@ -38,7 +70,8 @@ def verify(side: str, mod: Path) -> None:
         for f in src.rglob("*"):
             if not f.is_file():
                 continue
-            if f.suffix.lower() not in allowed or f.is_symlink():
+            is_pack = side == "client" and f.relative_to(ROOT / "resources").as_posix() in WZ_PACKS
+            if (f.suffix.lower() not in allowed and not is_pack) or f.is_symlink():
                 raise ValueError(f"Unexpected resource: {f.name}")
             required[f"{destination}/{f.relative_to(src).as_posix()}"] = f
     if side == "client":

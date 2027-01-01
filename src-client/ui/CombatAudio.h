@@ -1,4 +1,5 @@
 #pragma once
+#include "ui/CombatSounds.h"
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -12,7 +13,7 @@ class CombatAudio {
     struct Mixer;
     std::unique_ptr<Mixer> mixer;
     std::filesystem::path root;
-    std::vector<std::string> packs;
+    std::vector<CombatPack> packs;
     uint64_t lastSerial = 0;
   public:
     CombatAudio();
@@ -22,6 +23,8 @@ class CombatAudio {
     void reload();
     void step(int direction);
     void openFolder();
+    void exportExample();
+    void preview(CombatSounds::Slot slot, int volume);
     void close();
     void consume(ClientSnapshot const&, CombatPreferences const&);
 };

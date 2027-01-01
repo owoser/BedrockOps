@@ -47,6 +47,8 @@ void ClientUiHost::Impl::resetRoomFilters() {
 
 void ClientUiHost::Impl::resetPlayView() {
     resetRoomFilters();
+    weaponFilters = {};
+    loadoutPicker = throwableSlot = 0;
     roomListColumns = 1;
     shopOwnershipFilter = shopPriceOrder = shopCurrencyFilter = 0;
     supplyAssetFilter.clear();
@@ -346,14 +348,30 @@ void ClientUiHost::Impl::drawRoster(UiRenderer& r, Rect a, ClientSnapshot const&
     bool const ffa = str(waiting, "mode") == "ffa";
     a = a.inset(4.f);
     float const summaryH = a.h >= 70.f ? 19.f : 13.f;
+    bool const planned = boolean(waiting, "plannedBots");
+    int const botCount = integer(waiting, "botCount");
     if (ffa) {
-        auto const readyCount = std::ranges::count_if(members, [](Json const& row) { return boolean(row, "ready"); });
-        r.drawBadge({a.x, a.y, a.w, summaryH}, std::format("作战编队 · {} / {} 人 · {} 就绪", members.size(),
-                    integer(waiting, "maxPlayers", 16), readyCount), Cyan);
+        auto const readyCount = std::ranges::count_if(members, [](Json const& row) {
+            return !boolean(row, "isBot") && boolean(row, "ready");
+        });
+        r.drawBadge({a.x, a.y, a.w, summaryH}, std::format("玩家 {}/{} · {} {} · {} 就绪",
+                    integer(waiting, "playerCount"), integer(waiting, "maxPlayers", 16),
+                    planned ? "预计 Bot" : "Bot", botCount, readyCount), Cyan);
     } else {
-        float const w = (a.w - 4.f) * .5f;
-        r.drawBadge({a.x, a.y, w, summaryH}, std::format("红队  {} 人", teamSize(waiting, "red")), Red);
-        r.drawBadge({a.x + w + 4.f, a.y, w, summaryH}, std::format("蓝队  {} 人", teamSize(waiting, "blue")), Blue);
+        // Team allocation happens at countdown. Keep the estimate room-wide.
+        float const planWidth = planned && botCount > 0 ? std::min(70.f, a.w * .33f) : 0.f;
+        float const w = (a.w - 4.f - planWidth) * .5f;
+        auto const teamLabel = [&](std::string_view name, std::string_view team) {
+            if (planned) return std::format("{}  玩家 {}", name, teamSize(waiting, team));
+            auto const bots = std::ranges::count_if(members, [&](Json const& m) {
+                return boolean(m, "isBot") && str(m, "team") == team;
+            });
+            return std::format("{}  玩家 {} · Bot {}", name, teamSize(waiting, team) - bots, bots);
+        };
+        r.drawBadge({a.x, a.y, w, summaryH}, teamLabel("红队", "red"), Red);
+        if (planWidth > 0.f)
+            r.drawBadge({a.x + w + 2.f, a.y, planWidth, summaryH}, std::format("预计 Bot {}", botCount), Amber);
+        r.drawBadge({a.x + w + 4.f + planWidth, a.y, w, summaryH}, teamLabel("蓝队", "blue"), Blue);
     }
     std::vector<Json const*> roster;
     roster.reserve(members.size());
@@ -383,7 +401,7 @@ void ClientUiHost::Impl::drawRoster(UiRenderer& r, Rect a, ClientSnapshot const&
         float const nameX = b.x + 5.f, nameW = (readyX - nameX) * .51f;
         r.drawCard(b);
         r.fill({b.x, b.y + 1.f, 2.f, b.h - 2.f}, tint);
-        auto const name = std::string(boolean(m, "isHost") ? "★ " : "") + (bot ? "[机器人] " : "") + str(m, "name", "干员");
+        auto const name = (boolean(m, "isHost") ? "★ " : "") + rosterName(bot, str(m, "name", "干员"));
         r.text({nameX, b.y, nameW - 2.f, b.h}, name, White);
         r.text({nameX + nameW, b.y, readyX - nameX - nameW - 2.f, b.h}, str(m, "loadoutName", "默认方案"), Muted);
         r.text({readyX, b.y, readyW - 2.f, b.h}, ready ? "就绪" : "未就绪", ready ? Green : Muted);
@@ -860,8 +878,9 @@ void ClientUiHost::Impl::hostConsole(UiRenderer& r, Rect a, ClientSnapshot const
     auto const& members = list(s.waiting, "members");
     auto const rosterY = compact ? 0.f : 19.f;
     if (!compact) {
-        auto const bots = std::ranges::count_if(members, [](Json const& m) { return boolean(m, "isBot"); });
-        playHeading(r, {bx, a.y, bw, 16.f}, std::format("成员管控 · {} 人 +{} 机器人", members.size() - static_cast<std::size_t>(bots), bots), Amber);
+        playHeading(r, {bx, a.y, bw, 16.f}, std::format("成员管控 · 玩家 {} · {} {} · 观战 {}",
+                    integer(s.waiting, "playerCount"), boolean(s.waiting, "plannedBots") ? "预计 Bot" : "Bot",
+                    integer(s.waiting, "botCount"), integer(s.waiting, "spectatorCount")), Amber);
     }
     Rect const roster{bx, a.y + rosterY, bw, a.h - rosterY - 23.f};
     if (!compact) waitingRosterBounds = roster;
@@ -873,7 +892,7 @@ void ClientUiHost::Impl::hostConsole(UiRenderer& r, Rect a, ClientSnapshot const
         auto const tint = teamColor(str(m, "team"));
         bool const host = boolean(m, "isHost"), bot = boolean(m, "isBot");
         r.fill({b.x, b.y + 1.f, 2.f, b.h - 2.f}, tint);
-        auto const label = (host ? "[房主] " : bot ? "[机器人] " : "") + str(m, "name");
+        auto const label = (host ? "[房主] " : "") + rosterName(bot, str(m, "name"));
         r.text({b.x + 6.f, b.y, b.w - 50.f, b.h}, label, White);
         auto const uuid = str(m, "uuid");
         button(r, {b.x + b.w - 41.f, b.y + 1.f, 39.f, b.h - 2.f}, host || bot ? "锁定" : "踢出", [this, uuid] {
@@ -956,7 +975,7 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
         else drawThrowablePreview(r, box, *item, s.gunsmith, id);
     };
     auto choiceCard = [&](Rect row, std::string const& id, std::string_view label, bool isThrow,
-                          bool chosen, bool enabled, auto select) {
+                          bool chosen, bool enabled, std::string const& reason, auto select) {
         button(row, std::move(select), enabled, [&] {
             if (enabled) r.interactiveCard(row);
             else r.drawCard(row);
@@ -967,13 +986,27 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
             r.fill(art, Back);
             if (isThrow) drawThrowableArt(art.inset(2), id);
             else drawGunArt(art.inset(2), id);
+            if (!enabled) r.fill(art, Color{Back.r, Back.g, Back.b, .35f});
             float const x = art.x + w + 5;
             float const badge = !enabled ? 17.f : chosen ? 33.f : 3.f;
-            r.text({x, row.y, row.x + row.w - x - badge, row.h}, label, tint, .93f);
+            float const textW = std::max(1.f, row.x + row.w - x - badge);
+            bool const twoLines = !enabled && !reason.empty() && row.h >= 26.f;
+            r.text({x, row.y, textW, twoLines ? row.h * .54f : row.h}, label, tint, .93f);
+            if (twoLines) r.text({x, row.y + row.h * .54f, textW, row.h * .46f}, reason, Amber, .74f);
             if (!enabled) r.icon({row.x + row.w - 15, row.y, 12, row.h}, "ui_lock.png", Muted, "L", true);
             else if (chosen) r.text({row.x + row.w - 30, row.y, 29, row.h}, "已选", Cyan, .76f);
-            if (row.w < 160) r.offerTooltip(row, label);
+            if (!enabled) r.offerTooltip(row, std::format("{} · {}", label, reason));
+            else if (r.textWidth(label, .93f, row.h) > textW) r.offerTooltip(row, label);
         });
+    };
+    auto lockReason = [](Json const& item, bool allowed) -> std::string {
+        if (!allowed) return "房间或管理员已关闭";
+        if (!boolean(item, "enabled", true)) return "暂不可用";
+        auto const price = integer<std::int64_t>(item, "price");
+        auto const currency = str(item, "currency");
+        if (price > 0 && (currency == "kill_points" || currency == "arena_coins"))
+            return std::format("商店 · {} {}", formatAmount(price), currencyLabel(currency));
+        return "请在商店查看解锁条件";
     };
     auto const tabW = a.w / 5.f;
     for (int i = 1; i <= 5; ++i) {
@@ -1052,7 +1085,7 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
         drawGunArt({card.x + 3, card.y + 3, artW - 6, 26}, heavy);
         r.text({card.x + artW, card.y + 1, card.w - artW - 4, 13}, "重武器 · 第四格", Amber, .76f);
         r.text({card.x + artW, card.y + 13, card.w - artW - 4, 17}, gunName(heavy), White, .9f);
-        targets.push_back({card, [this] { loadoutPicker = 3; listOffset = 0; }});
+        targets.push_back({card, [this] { blur(); loadoutPicker = 3; listOffset = 0; }});
     }
     auto const count = std::clamp(integer(s.gunsmith, "throwableCount", 2), 0, 8);
     float const throwY = cardY + (allowHeavy ? 88 : 53);
@@ -1067,7 +1100,7 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
             r.text({card.x + 29, card.y + 1, card.w - 31, 13}, i ? "投掷位 B" : "投掷位 A", Cyan, .72f);
             r.text({card.x + 29, card.y + 13, card.w - 31, 15}, entry == throwables.end() ? "未装备" :
                    std::format("{} ×{}", str(*entry, "displayName", id), count), White, .76f);
-            targets.push_back({card, [this, i] { loadoutPicker = 2; throwableSlot = i; listOffset = 0; }});
+            targets.push_back({card, [this, i] { blur(); loadoutPicker = 2; throwableSlot = i; listOffset = 0; }});
         }
     }
     r.offerTooltip({left.x + 5, left.y + left.h - 18, left.w - 10, 15},
@@ -1078,39 +1111,87 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
     constexpr std::array<std::string_view, 4> pickerLabels{"主武器", "副武器", "投掷物", "重武器"};
     for (int i = 0; i < 4; ++i)
         tabButton(r, {right.x + 5 + i * pickerW, right.y + 5, pickerW - 2, 19}, pickerLabels[i],
-                  loadoutPicker == i, [this, i] { loadoutPicker = i; listOffset = 0; });
+                  loadoutPicker == i, [this, i] { blur(); loadoutPicker = i; listOffset = 0; });
     auto const pickerY = right.y + 28;
     if (loadoutPicker == 0 || loadoutPicker == 1) {
         auto const secondarySlot = loadoutPicker == 1;
         auto const gunKey = secondarySlot ? "secondaryGunId" : "primaryGunId";
         auto const partsKey = secondarySlot ? "secondaryAttachments" : "primaryAttachments";
         auto const equipped = str(loadout, gunKey);
-        r.text({right.x + 5, pickerY, right.w - 10, 15}, secondarySlot ? "选择副武器" : "选择主武器", Cyan, .84f);
-        std::vector<Json const*> candidates;
-        for (auto const& weapon : weapons) {
+        auto const filterSlot = static_cast<std::size_t>(secondarySlot);
+        auto const& filter = weaponFilters[filterSlot];
+        auto const query = lower(filter.query);
+        std::array<int, weapon_picker::labels.size()> counts{};
+        std::set<std::string> seen;
+        std::vector<weapon_picker::Choice> candidates;
+        for (std::size_t i = 0; i < weapons.size(); ++i) {
+            auto const& weapon = weapons[i];
             auto const id = str(weapon, "gunId");
-            auto const category = weaponCategory(weapon, id);
-            auto const declared = str(weapon, "category");
-            bool const wrongSlot = secondarySlot ? declared == "primary" :
-                                   declared == "secondary" || declared == "pistol" || category == 6;
-            if (id.empty() || category >= 7 || wrongSlot) continue;
-            // The selection and save protocol identify a weapon by TaCZ gunId.
-            if (std::ranges::none_of(candidates, [&](auto item) { return str(*item, "gunId") == id; }))
-                candidates.push_back(&weapon);
+            if (id.empty()) continue;
+            auto const type = weaponCategory(weapon, id);
+            if (!weapon_picker::fitsSlot(str(weapon, "category"), secondarySlot, type) || !seen.insert(id).second)
+                continue;
+            auto const unlocked = boolean(weapon, "unlocked") && boolean(weapon, "enabled", true);
+            if (filter.unlockedOnly && !unlocked) continue;
+            if (!query.empty() && !matches(query, gateway.resolveDisplayName(id, str(weapon, "displayName")), id)
+                && !matches(query, str(weapon, "displayName"))) continue;
+            ++counts[0];
+            ++counts[weapon_picker::filterIndex(type)];
+            if (filter.accepts(type, unlocked)) candidates.push_back({i, unlocked, id == equipped});
         }
-        rows(r, {right.x + 5, pickerY + 17, right.w - 10, right.h - 50}, static_cast<int>(candidates.size()), 36,
-             [&](int i, Rect row) {
-                 auto const& weapon = *candidates[static_cast<std::size_t>(i)];
-                 auto const id = str(weapon, "gunId");
-                 bool const unlocked = boolean(weapon, "unlocked", true) && boolean(weapon, "enabled", true);
-                 choiceCard(row, id, gunName(id), false, id == equipped, unlocked,
-                        [this, id, gunKey, partsKey] {
-                            if (str(loadout, gunKey) == id) return;
-                            loadout[gunKey] = id;
-                            loadout[partsKey] = Json::array();
-                            gunsDirty = true;
-                        });
-             });
+        weapon_picker::sortChoices(candidates);
+
+        float const x = right.x + 5, w = right.w - 10;
+        float const categoryW = std::min(96.f, w * .38f);
+        float const toggleW = w >= 222.f ? 60.f : 44.f;
+        bool const stack = w < 205.f && right.h >= 122.f;
+        std::vector<DropdownOption> options;
+        for (std::size_t i = 0; i < counts.size(); ++i)
+            options.push_back({std::format("{}  {}", weapon_picker::labels[i], counts[i]), i == filter.category});
+        drawDropdown(r, {x, pickerY, stack ? w - toggleW - 3.f : categoryW, 18.f},
+                     secondarySlot ? "loadout.secondary" : "loadout.primary",
+                     weapon_picker::labels[filter.category], std::move(options),
+                     [this, filterSlot](std::size_t i) {
+                         if (i >= weapon_picker::labels.size()) return;
+                         weaponFilters[filterSlot].category = i;
+                         listOffset = 0;
+                     });
+        tabButton(r, {x + w - toggleW, pickerY, toggleW, 18.f}, w >= 222.f ? "仅已解锁" : "已解锁",
+                  filter.unlockedOnly, [this, filterSlot] {
+                      auto& current = weaponFilters[filterSlot];
+                      current.unlockedOnly = !current.unlockedOnly;
+                      listOffset = 0;
+                  });
+        float const searchX = stack ? x : x + categoryW + 3.f;
+        float const searchW = stack ? w : std::max(1.f, w - categoryW - toggleW - 6.f);
+        float const searchY = stack ? pickerY + 21.f : pickerY;
+        textBox(r, {searchX, searchY, searchW, 18.f}, Input::WeaponSearch,
+                searchW < 86.f ? "搜索" : "搜索枪名或 ID");
+        Rect const area{x, searchY + 22.f, w, std::max(0.f, right.y + right.h - searchY - 26.f)};
+        if (candidates.empty()) {
+            bool const filtered = filter.unlockedOnly || filter.category || !filter.query.empty();
+            if (filtered)
+                button(r, {x, area.y, w, 20.f}, "没有匹配的武器 · 清空筛选", [this, filterSlot] {
+                    blur();
+                    weaponFilters[filterSlot] = {};
+                    listOffset = 0;
+                });
+            else r.text({x, area.y, w, 20.f}, "暂无可选武器", Muted, .88f, Align::Center);
+        }
+        rows(r, area, static_cast<int>(candidates.size()), 36, [&](int i, Rect row) {
+            auto const& candidate = candidates[static_cast<std::size_t>(i)];
+            auto const& weapon = weapons[candidate.index];
+            auto const id = str(weapon, "gunId");
+            choiceCard(row, id, gunName(id), false, candidate.equipped, candidate.unlocked,
+                       candidate.unlocked ? std::string{} : lockReason(weapon, true),
+                       [this, id, gunKey, partsKey] {
+                           if (str(loadout, gunKey) == id) return;
+                           loadout[gunKey] = id;
+                           loadout[partsKey] = Json::array();
+                           gunsDirty = true;
+                           listOffset = 0;
+                       });
+        });
     } else if (loadoutPicker == 2) {
         auto const label = [&](std::string const& id) -> std::string {
             if (id.empty()) return "空";
@@ -1131,34 +1212,29 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
             loadout[throwableSlot ? "tacticalId2" : "tacticalId"] = "";
             gunsDirty = true;
         }, allowThrows);
-        auto const throwableOwned = [&](Json const& product) {
-            auto const itemId = str(product, "itemId"), skuId = str(product, "skuId");
-            return std::ranges::any_of(list(s.inventory, "ownership"), [&](Json const& owned) {
-                auto const* literal = owned.get_ptr<std::string const*>();
-                return literal ? *literal == itemId || *literal == skuId
-                               : str(owned, "itemId") == itemId || (!skuId.empty() && str(owned, "skuId") == skuId);
-            });
-        };
+        // The gunsmith snapshot already resolves SKU aliases, prerequisites and
+        // permanent ownership. A stale shop view must not relock a usable item.
+        std::vector<weapon_picker::Choice> choices;
+        for (std::size_t i = 0; i < throwables.size(); ++i) {
+            auto const& item = throwables[i];
+            auto const id = str(item, "id");
+            if (id.empty() || str(item, "itemId").empty()) continue;
+            choices.push_back({i, boolean(item, "enabled", true) && boolean(item, "unlocked"),
+                               id == (throwableSlot ? second : first)});
+        }
+        weapon_picker::sortChoices(choices);
         auto const listY = pickerY + 57;
         rows(r, {right.x + 5, listY, right.w - 10, std::max(0.f, right.y + right.h - listY - 4.f)},
-             static_cast<int>(throwables.size()), 30, [&](int i, Rect row) {
-                 auto const& item = throwables[static_cast<std::size_t>(i)];
+             static_cast<int>(choices.size()), 30, [&](int i, Rect row) {
+                 auto const& choice = choices[static_cast<std::size_t>(i)];
+                 auto const& item = throwables[choice.index];
                  auto const id = str(item, "id");
-                 auto const itemId = str(item, "itemId");
-                 auto const& shopItems = list(s.shop, "items");
-                 auto const product = std::ranges::find_if(shopItems, [&](Json const& value) {
-                     auto const productId = str(value, "itemId");
-                     return !productId.empty() && (productId == itemId || productId == id ||
-                           str(value, "armoryId") == id || str(value, "id") == id);
-                 });
-                 bool const permitted = product == shopItems.end() ||
-                                        (boolean(*product, "enabled", true) && throwableOwned(*product));
-                 bool const enabled = allowThrows && !itemId.empty() && boolean(item, "enabled", true) &&
-                                      boolean(item, "unlocked", true) && permitted;
-                 choiceCard(row, itemId, std::format("{} ×{}", str(item, "displayName", id), count), true,
-                            id == (throwableSlot ? second : first), enabled, [this, id] {
+                 bool const enabled = allowThrows && choice.unlocked;
+                 choiceCard(row, str(item, "itemId"), std::format("{} ×{}", str(item, "displayName", id), count), true,
+                            choice.equipped, enabled, enabled ? std::string{} : lockReason(item, allowThrows), [this, id] {
                      loadout[throwableSlot ? "tacticalId2" : "tacticalId"] = id;
                      gunsDirty = true;
+                     listOffset = 0;
                  });
              });
     } else {
@@ -1169,21 +1245,29 @@ void ClientUiHost::Impl::drawLoadoutPage(UiRenderer& r, Rect a, ClientSnapshot c
             loadout["heavyGunId"] = "";
             gunsDirty = true;
         }, allowHeavy);
-        auto heavyItems = std::vector<Json const*>();
-        for (auto const& weapon : weapons) {
+        std::vector<weapon_picker::Choice> heavyItems;
+        std::set<std::string> seen;
+        auto const equipped = str(loadout, "heavyGunId");
+        for (std::size_t i = 0; i < weapons.size(); ++i) {
+            auto const& weapon = weapons[i];
             auto const id = str(weapon, "gunId");
-            if (!id.empty() && weaponCategory(weapon, id) == 7 &&
-                std::ranges::none_of(heavyItems, [&](auto item) { return str(*item, "gunId") == id; }))
-                heavyItems.push_back(&weapon);
+            auto const declared = str(weapon, "category");
+            if (declared != "rpg" && declared != "heavy" && (!declared.empty() || weaponCategory(weapon, id) != 7))
+                continue;
+            if (id.empty() || !seen.insert(id).second) continue;
+            heavyItems.push_back({i, boolean(weapon, "enabled", true) && boolean(weapon, "unlocked"), id == equipped});
         }
+        weapon_picker::sortChoices(heavyItems);
         if (heavyItems.empty()) r.text({right.x + 5, heavyY + 37, right.w - 10, 20}, "暂无可选重武器", Muted);
         rows(r, {right.x + 5, heavyY + 37, right.w - 10, std::max(0.f, right.y + right.h - heavyY - 42)},
              static_cast<int>(heavyItems.size()), 36, [&](int i, Rect row) {
-                 auto const& weapon = *heavyItems[static_cast<std::size_t>(i)];
+                 auto const& choice = heavyItems[static_cast<std::size_t>(i)];
+                 auto const& weapon = weapons[choice.index];
                  auto const id = str(weapon, "gunId");
-                 choiceCard(row, id, gunName(id), false, id == str(loadout, "heavyGunId"),
-                            allowHeavy && boolean(weapon, "enabled", true) && boolean(weapon, "unlocked", true),
-                            [this, id] { loadout["heavyGunId"] = id; gunsDirty = true; });
+                 auto const enabled = allowHeavy && choice.unlocked;
+                 choiceCard(row, id, gunName(id), false, choice.equipped, enabled,
+                            enabled ? std::string{} : lockReason(weapon, allowHeavy),
+                            [this, id] { loadout["heavyGunId"] = id; gunsDirty = true; listOffset = 0; });
              });
     }
 }

@@ -61,12 +61,13 @@ inline void configure(Settings const& value) noexcept {
 struct Status {
     bool enabled                     = false;
     bool packetHooksInstalled        = false;
+    bool announcementHooksInstalled  = false;
     bool consoleFilterInstalled      = false;
     bool consoleFilterActive         = false; // our sink is still the active "ll_default_console"
     bool lifecycleListenersInstalled = false;
 };
 
-// Enables the packet filter, the console filter and the lifecycle listeners independently. Parts
+// Server-list counts require a tick listener to identify the world thread. Other filters are independent. Parts
 // that cannot be installed degrade to pass-through and are reported by status() and a warning log.
 // Returns true when the module is enabled (including a degraded enable); enable() and disable()
 // are idempotent. Call enable() before spawning the first bot and disable() before mod unload.

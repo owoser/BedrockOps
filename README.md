@@ -2,7 +2,7 @@
 
 ![Bedrock Ops](assets/banner.jpg)
 
-《基岩行动》（Bedrock Ops）是面向 Minecraft 基岩版 Windows x64 的免费开源多人竞技模组，客户端与服务端在同一仓库维护，共享协议和完整版本号。当前文档对应 `26.60.14031-120beta3`。
+《基岩行动》（Bedrock Ops）是面向 Minecraft 基岩版 Windows x64 的免费开源多人竞技模组，客户端与服务端在同一仓库维护，共享协议和完整版本号。当前文档对应 `26.60.14032-120beta3`。
 
 | 玩家 · 客户端 | 服主 · 服务端 |
 | --- | --- |
@@ -29,7 +29,7 @@
 在已准备好的 BDS Lip 工作区执行以下命令安装此预览版。已有旧版手动安装目录时，请先按上面的迁移步骤备份。
 
 ```powershell
-lip install github.com/owoser/BedrockOps@26.60.14031-120beta3
+lip install github.com/owoser/BedrockOps@26.60.14032-120beta3
 ```
 
 ## 从源码构建
@@ -42,8 +42,8 @@ pwsh -File scripts/build-release.ps1 -Side both
 
 `-Side` 可取 `client`、`server` 或 `both`。脚本会配置并构建所选端，把产物写入 `dist/`：
 
-- `dist/BedrockOps-client-v26.60.14031-120beta3.mcmod`
-- `dist/BedrockOps-server-v26.60.14031-120beta3.zip`
+- `dist/BedrockOps-client-v26.60.14032-120beta3.mcmod`
+- `dist/BedrockOps-server-v26.60.14032-120beta3.zip`
 - `dist/SHA256SUMS.txt`
 
 客户端 `.mcmod` 的模组文件位于归档根目录。服务端 ZIP 的唯一顶层目录是 `BedrockOps/`，解压到 BDS 的 `mods/` 后直接得到 `mods/BedrockOps/`。贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。

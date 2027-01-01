@@ -759,6 +759,8 @@ LL_TYPE_INSTANCE_HOOK(
         auto const observed = before - after;
         if (native.mType != ActorHurtResult::Type::DamageProcessed || !std::isfinite(observed) || observed <= 0.0f)
             return native;
+        if (killer && killer != this && current.member->isBot)
+            BotManager::getInstance().notifyBotDamaged(*this, killer);
         current.room->recordDamage(current.uuid, killer ? attacker.uuid : std::string{}, observed, tick,
                                    killer, hit && hit->isHeadShot, credit);
         if (killer && credit != DamageCredit::SameExplosion)
@@ -914,7 +916,7 @@ void CombatEngine::enable() {
                 .onGunShoot = onGunShoot,
                 .shouldBlockRound = [](Actor& actor) {
                     auto* player = asPlayer(&actor);
-                    return player && player->isSimulatedPlayer() && BotManager::getInstance().shouldBlockFlashRound(*player);
+                    return player && player->isSimulatedPlayer() && BotManager::getInstance().shouldBlockRound(*player);
                 },
                 .shouldBlockReload = [](Actor const& actor) {
                     return actor.isPlayer() && ArenaProtector::getInstance().playerState(static_cast<Player const&>(actor)).isInspecting;

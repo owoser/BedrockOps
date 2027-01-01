@@ -3,6 +3,7 @@
 #include "integration/HologramLibFacade.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/legacy/ActorUniqueID.h"
+#include "mc/world/actor/Actor.h"
 #include "mc/world/actor/player/AbilitiesIndex.h"
 #include "mc/world/actor/player/LayeredAbilities.h"
 #include "mc/world/actor/player/Player.h"
@@ -49,6 +50,55 @@ void resizePlayer(Player& player, float width, float height) {
 
 bool withinArena(ArenaBounds const& bounds, Vec3 const& p) {
     return bounds.contains(bounds.dimension, p.x, p.y, p.z);
+}
+
+spectate_flight::FlightAbilities captureFlightAbilities(Player& player) {
+    auto& abilities = player.getAbilities();
+    return {
+        .mayFly = abilities.getBool(AbilitiesIndex::MayFly),
+        .flying = abilities.getBool(AbilitiesIndex::Flying),
+        .noClip = abilities.getBool(AbilitiesIndex::NoClip),
+    };
+}
+
+spectate_flight::FlightSnapshot flightSnapshot(Player& player) {
+    auto& abilities = player.getAbilities();
+    return {
+        .mayFly = abilities.getBool(AbilitiesIndex::MayFly),
+        .flying = abilities.getBool(AbilitiesIndex::Flying),
+        .noClip = abilities.getBool(AbilitiesIndex::NoClip),
+        .canFly = player.canFly(),
+    };
+}
+
+void enforceSpectatorFlight(Player& player, bool allowNoClip) {
+    auto const plan = spectate_flight::planSpectatorWrites(flightSnapshot(player), allowNoClip);
+    if (plan.mayFly) player.setAbility(AbilitiesIndex::MayFly, true);
+    if (plan.noClip) player.setAbility(AbilitiesIndex::NoClip, true);
+    // NoClip writes Flying too; re-read before deciding whether a third packet is needed.
+    if (plan.flying && !player.getAbilities().getBool(AbilitiesIndex::Flying)) {
+        player.setAbility(AbilitiesIndex::Flying, true);
+    }
+}
+
+void restoreFlightAbilities(Player& player, spectate_flight::FlightAbilities const& saved) {
+    auto snapshot = flightSnapshot(player);
+    if (snapshot.noClip != saved.noClip) {
+        player.setAbility(AbilitiesIndex::NoClip, saved.noClip);
+        snapshot = flightSnapshot(player);
+    }
+    if (snapshot.mayFly != saved.mayFly) {
+        player.setAbility(AbilitiesIndex::MayFly, saved.mayFly);
+        snapshot = flightSnapshot(player);
+    }
+    bool const shouldCanFly = saved.mayFly || saved.noClip;
+    if (snapshot.canFly != shouldCanFly) {
+        player.setAbility(AbilitiesIndex::MayFly, saved.mayFly);
+        snapshot = flightSnapshot(player);
+    }
+    if (snapshot.flying != saved.flying) {
+        player.setAbility(AbilitiesIndex::Flying, saved.flying);
+    }
 }
 
 } // namespace
@@ -112,6 +162,8 @@ bool SpectateManager::enterSpectate(
     for (std::size_t i = 0; i < kSavedAbilities.size(); ++i) {
         session.previousAbilities[i] = player.getAbilities().getBool(kSavedAbilities[i]);
     }
+    session.previousFlight = captureFlightAbilities(player);
+    session.noClipWarmup = spectate_flight::beginNoClipWarmup(session.previousFlight.noClip);
 
     auto it = mSessions.emplace(key.uuid, std::move(session)).first;
     // Clear stale pairs where this player used to be a combatant, then install the
@@ -124,11 +176,12 @@ bool SpectateManager::enterSpectate(
     }
 
     player.setPlayerGameType(GameType::Adventure);
-    player.setAbility(AbilitiesIndex::MayFly, true);
-    player.setAbility(AbilitiesIndex::Flying, true);
-    player.setAbility(AbilitiesIndex::NoClip, true);
+    bool const allowNoClip = !it->second.noClipWarmup.pending;
+    enforceSpectatorFlight(player, allowNoClip);
     for (auto const ability : kSavedAbilities) player.setAbility(ability, ability == AbilitiesIndex::Invulnerable);
     teleport(player, viewSpawn);
+    // Teleporting can make the client drop its local flight state; re-check after it.
+    enforceSpectatorFlight(player, allowNoClip);
     resizePlayer(player, 0.0f, 0.0f);
     // Do not call vanilla setInvisible or facade.setPlayerHidden: both are global.
     return true;
@@ -145,10 +198,11 @@ void SpectateManager::restore(Player& player, Session const& session) {
     // Return to a safe point before disabling NoClip (the camera may be inside a wall).
     teleport(player, session.returnPoint);
     player.setPlayerGameType(session.previousGameType);
-    resetPlayerPhysics(player);
+    restoreFlightAbilities(player, session.previousFlight);
     for (std::size_t i = 0; i < kSavedAbilities.size(); ++i) {
         player.setAbility(kSavedAbilities[i], session.previousAbilities[i]);
     }
+    resizePlayer(player, 0.6f, 1.8f);
 }
 
 void SpectateManager::leaveSpectate(Player& player) {
@@ -185,14 +239,21 @@ SpectateMode SpectateManager::cycleFollowTarget(Player& player, std::vector<Play
     }
     if (next == eligible.end()) {
         session.followTarget.reset();
+        enforceSpectatorFlight(player, !session.noClipWarmup.pending);
         return SpectateMode::FreeCam;
     }
     session.followTarget = std::move(*next);
+    enforceSpectatorFlight(player, !session.noClipWarmup.pending);
     return SpectateMode::FollowTarget;
 }
 
 bool SpectateManager::isSpectating(std::string const& uuid) const {
     return mSessions.contains(uuid);
+}
+
+bool SpectateManager::isFollowing(std::string const& uuid) const {
+    auto const it = mSessions.find(uuid);
+    return it != mSessions.end() && it->second.followTarget.has_value();
 }
 
 bool SpectateManager::syncViewers(Level& level, Session& session, std::vector<Player*> const& liveCombatants) {
@@ -278,6 +339,8 @@ void SpectateManager::tick(Level& level, std::uint64_t serverTick) {
                 }
             }
         }
+        bool const allowNoClip = spectate_flight::advanceNoClipWarmup(session.noClipWarmup, serverTick);
+        enforceSpectatorFlight(*player, allowNoClip);
         // Movement/pose can recalculate the AABB, so keep both native size fields collapsed.
         resizePlayer(*player, 0.0f, 0.0f);
         ++it;

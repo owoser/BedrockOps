@@ -2,7 +2,7 @@
 
 # 基岩行动
 
-基岩行动（Bedrock Ops）是面向 Minecraft 基岩版的免费开源多人竞技模组，客户端与服务端位于同一公开仓库。玩家可以在大厅浏览房间、组队对局、查看战绩。服主可以用地图模板同时开设多个房间，配置比赛规则和 AI 陪练。当前文档对应 `26.60.14031-120beta3`。
+基岩行动（Bedrock Ops）是面向 Minecraft 基岩版的免费开源多人竞技模组，客户端与服务端位于同一公开仓库。玩家可以在大厅浏览房间、组队对局、查看战绩。服主可以用地图模板同时开设多个房间，配置比赛规则和 AI 陪练。当前文档对应 `26.60.14032-120beta3`。
 
 <div class="routes">
 <div><a href="https://github.com/owoser/BedrockOps/releases" target="_blank" rel="noopener"><i data-icon="monitor"></i><span><b>下载客户端安装包 ↗</b><small>免费开源，选择与服务器匹配的 MCMOD 或 Lip 包</small></span></a><a href="client/install.md">客户端安装与更新 →</a></div>

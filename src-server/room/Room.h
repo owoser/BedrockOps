@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AfkSettings.h"
 #include "arena/MapCoverPresentation.h"
 #include "mode/IGameMode.h"
 #include "room/RoomTypes.h"
@@ -50,6 +51,7 @@ public:
     [[nodiscard]] size_t humanCount() const noexcept;
     [[nodiscard]] size_t spectatorCount() const noexcept { return mSpectators.size(); }
     [[nodiscard]] size_t intendedBots() const noexcept;
+    [[nodiscard]] RoomPopulation population() const noexcept;
     [[nodiscard]] bool hasHumans() const noexcept { return humanCount() != 0; }
     [[nodiscard]] bool hasHumanOccupants() const noexcept { return hasHumans() || !mSpectators.empty(); }
     [[nodiscard]] bool isHost(std::string const& uuid) const noexcept { return uuid == mHostUuid; }
@@ -158,6 +160,7 @@ private:
     void                 spawnPlayerIntoMatch(Level& level, Player& player, RoomPlayer& rp, uint64_t currentTick, bool newRound = false);
     void                 tickMode(Level& level, uint64_t currentTick);
     void                 checkDepartureOutcome(Level& level, uint64_t currentTick);
+    void                 refreshAfkSettings(uint64_t currentTick);
     void                 startThrowRound(Level& level);
     [[nodiscard]] bool   spawnSearchRound(Level& level, uint64_t currentTick);
     [[nodiscard]] bool   hasRequiredTeams() const noexcept;
@@ -206,7 +209,8 @@ private:
     // Keep departed entrants' score identity and stats until settlement.
     std::unordered_map<std::string, RoomPlayer> mDepartedPlayers;
     std::size_t                                mMatchStartRealPlayers = 0;
-    bool                                       mMatchStartedWithHumansOnBothTeams = false;
+
+    AfkSettings                                mAppliedAfkSettings;
 
     uint64_t    mLastTick                  = 0;
     uint64_t    mStateEnteredTick          = 0;

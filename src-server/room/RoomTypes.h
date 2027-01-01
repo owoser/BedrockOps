@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -262,7 +263,7 @@ struct MatchRules {
     bool  allowJoinInProgress  = true;
     float jipMaxProgressRatio  = 0.75f;
     bool  enforceTeamBalance   = true;
-    int   afkKickSec           = 45;
+    int   afkKickSec           = 90; // Legacy room JSON; live enforcement uses the global AfkSettings.
     int   emptyTeamForfeitSec  = 0; // Immediate by default; a positive value opts into a rejoin grace period.
     int   assistWindowSec      = 5;
     bool  refillAmmoOnRespawn  = true;
@@ -334,6 +335,119 @@ struct DamageRecord {
     uint64_t    serverTick = 0;
 };
 
+struct RoomPopulation {
+    std::size_t humans;
+    std::size_t bots;
+    std::size_t spectators;
+    bool plannedBots;
+    bool operator==(RoomPopulation const&) const = default;
+};
+
+[[nodiscard]] constexpr bool usesPlannedBots(RoomState state) noexcept {
+    return state == RoomState::Waiting || state == RoomState::Preparing || state == RoomState::Countdown;
+}
+
+[[nodiscard]] constexpr RoomPopulation roomPopulation(
+    RoomState state, std::size_t participants, std::size_t humans, std::size_t spectators, std::size_t intended
+) noexcept {
+    bool const planned = usesPlannedBots(state);
+    return {humans, planned ? intended : participants - std::min(humans, participants), spectators, planned};
+}
+
+// Online eligible participants only. Dead players waiting to respawn remain
+// participants; spectators are never included in this snapshot.
+struct RosterPresence {
+    int total    = 0;
+    int humans   = 0;
+    int redTotal = 0;
+    int blueTotal = 0;
+};
+
+enum class RosterForfeitKind : uint8_t {
+    None = 0,
+    NoHumans,
+    OtherPlayersLeft,
+    RedTeamLeft,
+    BlueTeamLeft,
+};
+
+// Bots keep a team alive as long as at least one real participant remains in
+// the match. Once every real participant is gone, the match is aborted even
+// if bots are still present so they cannot keep scoring or farming rewards.
+[[nodiscard]] constexpr RosterForfeitKind rosterForfeitKind(bool teamMode, RosterPresence const& roster) noexcept {
+    if (roster.humans <= 0) return RosterForfeitKind::NoHumans;
+    if (teamMode) {
+        if (roster.redTotal <= 0) return RosterForfeitKind::RedTeamLeft;
+        if (roster.blueTotal <= 0) return RosterForfeitKind::BlueTeamLeft;
+        return RosterForfeitKind::None;
+    }
+    return roster.total <= 1 ? RosterForfeitKind::OtherPlayersLeft : RosterForfeitKind::None;
+}
+
+enum class AfkNoticeStage : uint8_t {
+    None = 0,
+    Warned,
+    Expired,
+};
+
+enum class AfkAction : uint8_t {
+    None = 0,
+    Warn,
+    ExpiredNotice,
+    Remove,
+};
+
+struct AfkEvaluation {
+    AfkAction action       = AfkAction::None;
+    int       remainingSec = 0;
+};
+
+[[nodiscard]] constexpr bool isAfkEligible(
+    bool inGame,
+    bool eligibleParticipant,
+    bool isBot,
+    bool alive,
+    bool waitingRespawn,
+    bool spectating
+) noexcept {
+    return inGame && eligibleParticipant && !isBot && alive && !waitingRespawn && !spectating;
+}
+
+[[nodiscard]] constexpr uint64_t afkTicksFromSeconds(int seconds) noexcept {
+    return seconds > 0 ? static_cast<uint64_t>(seconds) * 20 : 0;
+}
+
+[[nodiscard]] constexpr int afkRemainingSeconds(uint64_t ticks) noexcept {
+    uint64_t const seconds = ticks / 20 + (ticks % 20 != 0 ? 1 : 0);
+    return static_cast<int>(std::min(seconds, static_cast<uint64_t>(std::numeric_limits<int>::max())));
+}
+
+// Runtime AFK state machine. Notice stages prevent repeated warnings without
+// changing the configured deadline. With auto-removal disabled the player
+// receives at most a warning and one expiry reminder.
+[[nodiscard]] constexpr AfkEvaluation evaluateAfkIdle(
+    bool            enabled,
+    bool            kick,
+    bool            warn,
+    uint64_t        idleTicks,
+    int             timeoutSec,
+    int             warningSec,
+    AfkNoticeStage  notice
+) noexcept {
+    if (!enabled || timeoutSec <= 0) return {};
+    uint64_t const timeoutTicks = afkTicksFromSeconds(timeoutSec);
+    if (idleTicks >= timeoutTicks) {
+        if (kick) return {AfkAction::Remove, 0};
+        if (warn && notice != AfkNoticeStage::Expired) return {AfkAction::ExpiredNotice, 0};
+        return {};
+    }
+    int const warning = std::clamp(warningSec, 0, timeoutSec);
+    if (!warn || warning <= 0 || notice != AfkNoticeStage::None) return {};
+    uint64_t const warningTicks = afkTicksFromSeconds(timeoutSec - warning);
+    if (idleTicks < warningTicks) return {};
+    return {AfkAction::Warn, afkRemainingSeconds(timeoutTicks - idleTicks)};
+}
+
 // Owned by the membership. Never infer a stuck respawn from time in the loadout UI.
 // Preserve the server's fractional HP. Only the outgoing HUD value is rounded.
 constexpr float displayedCombatHealth(float hp) noexcept {
@@ -388,6 +502,10 @@ struct RoomPlayer {
     }
     uint64_t                  lastDamagedTick       = 0;
     uint64_t                  lastActiveTick        = 0;
+    AfkNoticeStage            afkNoticeStage        = AfkNoticeStage::None;
+    float                     activityViewYaw       = 0.f;
+    float                     activityViewPitch     = 0.f;
+    bool                      hasActivityViewSample = false;
     uint64_t                  membershipGeneration  = 0;
     uint64_t                  spawnedAtTick         = 0;
     uint64_t                  outOfBoundsSinceTick  = 0;
@@ -399,6 +517,36 @@ struct RoomPlayer {
     int                       rewardHeadshots = 0;
     std::optional<int64_t>    matchBoostActivationId;
 };
+
+// Single reset path shared by real activity, spawns and AFK configuration
+// changes. The next periodic sample becomes the new view baseline.
+inline void resetPlayerAfkTracking(RoomPlayer& rp, uint64_t currentTick) noexcept {
+    rp.lastActiveTick        = currentTick;
+    rp.afkNoticeStage        = AfkNoticeStage::None;
+    rp.hasActivityViewSample = false;
+}
+
+[[nodiscard]] inline float viewAngleDelta(float from, float to) noexcept {
+    if (!std::isfinite(from) || !std::isfinite(to)) return 0.f;
+    float delta = std::fmod(to - from + 180.f, 360.f);
+    if (delta < 0.f) delta += 360.f;
+    return delta - 180.f;
+}
+
+[[nodiscard]] inline bool hasMeaningfulViewChange(
+    float previousYaw,
+    float previousPitch,
+    float currentYaw,
+    float currentPitch,
+    float thresholdDegrees = 1.5f
+) noexcept {
+    if (!std::isfinite(previousYaw) || !std::isfinite(previousPitch) || !std::isfinite(currentYaw)
+        || !std::isfinite(currentPitch) || !(thresholdDegrees > 0.f)) {
+        return false;
+    }
+    return std::abs(viewAngleDelta(previousYaw, currentYaw)) >= thresholdDegrees
+        || std::abs(currentPitch - previousPitch) >= thresholdDegrees;
+}
 
 [[nodiscard]] constexpr bool canUseManualRespawn(RoomState state, GameModeType mode, RoomPlayer const* member) noexcept {
     return state == RoomState::InGame && mode != GameModeType::SearchAndDestroy

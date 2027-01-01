@@ -1,6 +1,6 @@
 # 客户端安装与更新
 
-客户端与服务端均为免费开源版，玩家无需购买、激活或续期。当前版本为 `26.60.14031-120beta3`。要参加对局，你需要能连接一台已安装同版配套服务端的服务器。
+客户端与服务端均为免费开源版，玩家无需购买、激活或续期。当前版本为 `26.60.14032-120beta3`。要参加对局，你需要能连接一台已安装同版配套服务端的服务器。
 
 ## 安装前确认
 
@@ -16,16 +16,16 @@ LeviLauncher 内置兼容 Lip 的包管理器，会把 Bedrock Ops 记录到实�
 ### 在 LeviLauncher 界面安装
 
 1. 打开 LeviLauncher，选择已经装好 LeviLamina 与上述前置的目标实例，确认游戏没有运行。
-2. 在 **资源中心 → LeviMC** 或包管理入口选择 `github.com/owoser/BedrockOps`，版本选 `26.60.14031-120beta3`，变体选 `client`、平台 `win-x64`。若目录尚未显示该版本，使用下方命令行安装。
+2. 在 **资源中心 → LeviMC** 或包管理入口选择 `github.com/owoser/BedrockOps`，版本选 `26.60.14032-120beta3`，变体选 `client`、平台 `win-x64`。若目录尚未显示该版本，使用下方命令行安装。
 3. 确认安装到正确实例。LeviLauncher 会下载对应客户端包并安装到实例的 `mods/BedrockOps/`。
-4. 安装完成后，在 **资源管理 → 所有包** 或 **管理模组** 中确认只存在一个活动的 Bedrock Ops，版本为 `26.60.14031-120beta3`。
+4. 安装完成后，在 **资源管理 → 所有包** 或 **管理模组** 中确认只存在一个活动的 Bedrock Ops，版本为 `26.60.14032-120beta3`。
 
 ### 在命令行安装
 
 在 PowerShell 中执行以下命令，把 `<实例名>` 替换为实际实例名称。`LeviLauncher.exe` 是窗口程序，通过管道输出可让 PowerShell 等待命令结束并显示结果。
 
 ```powershell
-LeviLauncher.exe mod install github.com/owoser/BedrockOps@26.60.14031-120beta3 -i "<实例名>" | Out-String
+LeviLauncher.exe mod install github.com/owoser/BedrockOps@26.60.14032-120beta3 -i "<实例名>" | Out-String
 LeviLauncher.exe mod list -i "<实例名>" | Out-String
 ```
 
@@ -33,7 +33,7 @@ LeviLauncher.exe mod list -i "<实例名>" | Out-String
 
 ## 方式二：导入 .mcmod
 
-如果没有使用 LeviLauncher 包管理器，也可以从 [GitHub Releases](https://github.com/owoser/BedrockOps/releases) 下载 `BedrockOps-client-v26.60.14031-120beta3.mcmod`。GitHub 自动生成的 Source code 压缩包不能直接导入。
+如果没有使用 LeviLauncher 包管理器，也可以从 [GitHub Releases](https://github.com/owoser/BedrockOps/releases) 下载 `BedrockOps-client-v26.60.14032-120beta3.mcmod`。GitHub 自动生成的 Source code 压缩包不能直接导入。
 
 1. 关闭目标实例的游戏进程。
 2. 用 LeviLauncher 的 **导入资源** 或 **管理模组 → 导入** 选择 `.mcmod` 文件，确认安装到正确实例。
@@ -66,7 +66,7 @@ LeviLauncher.exe mod update github.com/owoser/BedrockOps -i "<实例名>" | Out-
 需要固定到本手册版本或回退到某个版本时，直接指定版本号：
 
 ```powershell
-LeviLauncher.exe mod install github.com/owoser/BedrockOps@26.60.14031-120beta3 -i "<实例名>" | Out-String
+LeviLauncher.exe mod install github.com/owoser/BedrockOps@26.60.14032-120beta3 -i "<实例名>" | Out-String
 ```
 
 也可以在 LeviLauncher 的 **所有包** 页面执行更新或切换版本。更新后重新启动游戏，检查 `mod list`、加载日志和服务器连接。Lip 清单会保留 `mods/BedrockOps/config/` 与 `mods/BedrockOps/soundpacks/`，自定义品牌资源和旧备份仍需手动恢复。
@@ -81,9 +81,9 @@ LeviLauncher.exe mod install github.com/owoser/BedrockOps@26.60.14031-120beta3 -
    - 实例的 `.lip/state.json`，或执行 `LeviLauncher.exe mod list -i "<实例名>" | Out-String` 保存包列表。
    - 原来的 `.mcmod` 安装文件及对应版本号，供离线回退使用。
 3. 在 LeviLauncher 的 **资源管理 → 所有包** 中移除旧的本地 `BedrockOps` 包，或在 **管理模组** 中删除它。如果旧包不是由包管理器跟踪，则把活动目录 `mods/BedrockOps/` 整体移到第 2 步的备份位置，确认实例的 `mods/` 下不再存在 `BedrockOps` 目录或第二份同名清单。
-4. 按上文“使用 Lip 安装”步骤安装 `github.com/owoser/BedrockOps@26.60.14031-120beta3`。
+4. 按上文“使用 Lip 安装”步骤安装 `github.com/owoser/BedrockOps@26.60.14032-120beta3`。
 5. 从备份中把 `config/` 和 `soundpacks/` 复制回新安装的 `mods/BedrockOps/`。如果自定义过 `resources/client/branding/`，再复制该目录。不要恢复旧版 DLL 或其他程序文件。
-6. 启动游戏，确认 `mod list` 只显示 GitHub Lip 包，日志显示 `26.60.14031-120beta3` 已加载。
+6. 启动游戏，确认 `mod list` 只显示 GitHub Lip 包，日志显示 `26.60.14032-120beta3` 已加载。
 
 备份位置中的旧目录只用于回退。它必须放在实例 `mods/` 之外，避免加载器扫描到第二份 Bedrock Ops。迁移完成后，新版客户端只读写活动的 `mods/BedrockOps/`，不会读取或写入旧备份目录。
 

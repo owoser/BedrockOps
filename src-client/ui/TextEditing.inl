@@ -19,7 +19,7 @@
     }
     void inputChanged() {
         inputAt = ClientClock::now();
-        if (focused == Input::Search || focused == Input::AdminSearch) listOffset = 0;
+        if (focused == Input::Search || focused == Input::WeaponSearch || focused == Input::AdminSearch) listOffset = 0;
         if (focused == Input::CreateSearch) createMapOffset = 0;
         if (focused == Input::LoadoutName) gunsDirty = true;
         if (focused == Input::HostPassword) hostDirty = true;

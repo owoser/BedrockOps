@@ -248,7 +248,10 @@ void listRooms(CommandOrigin const&, CommandOutput& out) {
         std::string const& badge = !hostCfg.roomCode.empty() ? hostCfg.roomCode : cfg.id;
         text += "§b[" + badge + "] §f";
         text += cfg.displayName + " §7[" + std::string(toModeShortName(cfg.mode)) + "] ";
-        text += std::to_string(room->playerCount()) + "/" + std::to_string(cfg.maxPlayers);
+        auto const counts = room->population();
+        text += "玩家 " + std::to_string(counts.humans) + "/" + std::to_string(cfg.maxPlayers);
+        text += counts.plannedBots ? " · 预计 Bot " : " · Bot ";
+        text += std::to_string(counts.bots) + " · 观战 " + std::to_string(counts.spectators);
         if (hasPassword) text += " §c[密码]";
         if (hostCfg.isPrivate) text += " §d[私密]";
         if (!room->isRanked()) text += " §7[非排位]";

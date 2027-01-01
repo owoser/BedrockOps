@@ -690,8 +690,10 @@ void roomDetails(Player& player, std::string const& id) {
             });
         };
     };
-    menu(player, "房间：" + room->config().displayName, fmt::format("{} · {} / {} · {} 人",
-        room->hostConfig().roomCode, toModeCode(room->config().mode), toString(room->state()), room->playerCount()), {
+    auto const counts = room->population();
+    menu(player, "房间：" + room->config().displayName, fmt::format("{} · {} / {}\n玩家 {}/{} · {} {} · 观战 {}",
+        room->hostConfig().roomCode, toModeCode(room->config().mode), toString(room->state()), counts.humans,
+        room->config().maxPlayers, counts.plannedBots ? "预计 Bot" : "Bot", counts.bots, counts.spectators), {
         {"强制开始", action("start", "强制开始该房间？")},
         {"强制结束", action("stop", "提前结束该房间的对局？")},
         {"返回房间列表", &roomMenu},

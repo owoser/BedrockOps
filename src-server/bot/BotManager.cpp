@@ -11,6 +11,7 @@
 #include "armory/TaczNbtCodec.h"
 #include "integration/TaczGateway.h"
 #include "ll/api/service/Bedrock.h"
+#include "ll/api/memory/Hook.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/legacy/ActorUniqueID.h"
 #include "mc/server/SimulatedPlayer.h"
@@ -30,6 +31,14 @@
 namespace gamemod_tacz {
 namespace {
 
+bool aimHookInstalled = false;
+LL_TYPE_INSTANCE_HOOK(
+    BotAimAfterSimulation, ll::memory::HookPriority::Normal, Level, &Level::$tick, void
+) {
+    origin();
+    BotManager::getInstance().finishAimSync(*this);
+}
+
 constexpr std::size_t kMaxBotsPerRoom = 32;
 constexpr std::size_t kMaxBots = BotSettings::kMaxGlobalLimit;
 constexpr std::size_t kMaxHumanTargetsPerRoom = 64;
@@ -39,9 +48,31 @@ constexpr std::size_t kRankedTargets = 4;
 constexpr std::uint64_t kSenseInterval = 5;
 constexpr std::uint64_t kMoveInterval = 5;
 constexpr std::uint64_t kReloadRetry = 12;
+constexpr std::uint64_t kAlertDurationMs = 3000;
+constexpr std::uint64_t kMaxAimStepTicks = 10;
+constexpr float kAimMoveEpsilonDeg = 0.01f;
 
 std::uint64_t msToTicks(int ms) { return (static_cast<std::uint64_t>(ms) + 49) / 50; }
 Vec3 positionOf(Location const& loc) { return {loc.x, loc.y, loc.z}; }
+
+bot_aim::Tuning aimTuningFor(BotDifficulty difficulty) {
+    switch (difficulty) {
+    case BotDifficulty::Easy: return bot_aim::kEasyTuning;
+    case BotDifficulty::Hard: return bot_aim::kHardTuning;
+    default: return bot_aim::kNormalTuning;
+    }
+}
+
+bot_aim::Vector aimVector(Vec3 const& value) { return {value.x, value.y, value.z}; }
+
+bot_aim::Angles actorAim(Player const& actor) {
+    auto const& rotation = actor.getRotation();
+    return {rotation.x, rotation.y};
+}
+
+bot_aim::Angles anglesTo(Vec3 const& origin, Vec3 const& point) {
+    return bot_aim::anglesTo(aimVector(origin), aimVector(point));
+}
 
 bool finite(Location const& loc) {
     return std::isfinite(loc.x) && std::isfinite(loc.y) && std::isfinite(loc.z)
@@ -87,6 +118,38 @@ bool clearShot(SimulatedPlayer& sim, Vec3 const& eye, Vec3 const& point, int& ra
 }
 
 } // namespace
+
+void BotManager::enableAimSync() {
+    if (aimHookInstalled) return;
+    static_cast<void>(&BotAimAfterSimulation::_AutoHookCount);
+    aimHookInstalled = BotAimAfterSimulation::hook() >= 0;
+    if (!aimHookInstalled) logger().warn("无法保持 AI 瞄准方向，未对准目标时将停止开火");
+}
+
+void BotManager::disableAimSync() {
+    if (!aimHookInstalled) return;
+    if (BotAimAfterSimulation::unhook()) aimHookInstalled = false;
+    else logger().warn("AI 瞄准方向同步卸载失败");
+}
+
+void BotManager::finishAimSync(Level& level) const {
+    for (auto const& [_, entry] : mBots) {
+        auto const& bot = entry.state;
+        if (!bot.focusAim || !bot.enabled || (!bot.target && !bot.alertSource)) continue;
+        auto* sim = resolveBot(level, bot.key);
+        if (!sim || !sim->isAlive() || !sim->isInWorld() || !sim->hasDimension() || sim->isSpectator()
+            || static_cast<int>(sim->getDimensionId()) != bot.dimension) continue;
+        // BDS 1.26.60 relaxes pitch after normalTick, before Level::tick returns.
+        // Hold the last rate-limited step between scheduled updates. No retargeting here.
+        auto const held = *bot.focusAim;
+        // Native navigation also turns the body toward its waypoint. While
+        // tracking, let movement continue without replacing the combat view.
+        if (bot.moving && std::abs(bot_aim::wrapDegrees(actorAim(*sim).yaw - held.yaw)) > kAimMoveEpsilonDeg)
+            sim->simulateSetBodyRotation(held.yaw);
+        auto& pitch = sim->mBuiltInComponents->mActorRotationComponent->mRot->x;
+        if (bot_aim::nativePitchDecay(held.pitch, pitch)) pitch = held.pitch;
+    }
+}
 
 BotManager& BotManager::getInstance() {
     static BotManager instance;
@@ -245,6 +308,7 @@ std::vector<BotInfo> BotManager::spawnBotsForRoom(std::string_view roomId, std::
             .key = key,
             .roomId = roomKey,
             .tuning = tuning,
+            .aim = aimTuningFor(spec.difficulty),
             .dimension = spec.spawn.dimension,
             .effectiveRange = std::min(spec.effectiveRange, tuning.sightDistance),
         };
@@ -368,7 +432,7 @@ void BotManager::onRoomRosterChanged(
     // Invalidate cached assignments immediately on team or live status changes.
     for (auto const& uuid : room.bots) {
         auto& state = mBots.at(uuid).state;
-        if (activated) state.nextSenseTick = state.nextUpdate = 0;
+        if (activated) state.nextSenseTick = state.nextUpdate = state.lastAimTick = 0;
         if (!combatEnabled) {
             state.flash = {};
             clearEngagement(state);
@@ -394,7 +458,7 @@ bool BotManager::setBotCombatEnabled(std::string_view uuid, bool enabled) {
     if (it == mBots.end()) return false;
     auto& bot = it->second.state;
     bot.enabled = enabled;
-    bot.nextUpdate = bot.nextSenseTick = 0;
+    bot.nextUpdate = bot.nextSenseTick = bot.lastAimTick = 0;
     if (!enabled) {
         bot.flash = {};
         clearEngagement(bot);
@@ -415,16 +479,24 @@ bool BotManager::setBotCombatEnabled(std::string_view uuid, bool enabled) {
 
 void BotManager::clearEngagement(State& bot) {
     bot.target.reset();
+    bot.triggerAim.reset();
+    bot.alertSource.reset();
+    bot.focusAim.reset();
+    bot.alertUntil = 0;
     bot.acquiredTick = bot.reactionTicks = bot.nextShotTick = 0;
     bot.shotsInBurst = 0;
 }
 
 void BotManager::stopAim(SimulatedPlayer& sim, State& bot) {
+    bot.triggerAim.reset();
     if (std::exchange(bot.aiming, false)) TaczGateway::botAim(sim, false);
 }
 
 void BotManager::idle(SimulatedPlayer& sim, State& bot, bool keepRoute) {
     bot.target.reset();
+    bot.alertSource.reset();
+    bot.focusAim.reset();
+    bot.alertUntil = 0;
     bot.shotsInBurst = 0;
     // A different actor's departure does not invalidate this bot's map goal.
     // Retire stale occupancy immediately under sustained pressure.
@@ -446,6 +518,12 @@ void BotManager::updateBot(Level& level, SimulatedPlayer& sim, State& bot, RoomS
         idle(sim, bot);
         return;
     }
+
+    bot.focusAim.reset();
+    auto const elapsedTicks = bot.lastAimTick && tick > bot.lastAimTick
+        ? std::min<std::uint64_t>(tick - bot.lastAimTick, kMaxAimStepTicks)
+        : 1;
+    bot.lastAimTick = tick;
 
     // Sample the observer once per scheduled update, even with no target or ray
     // budget. The smoke/scope decision below is still specific to each target.
@@ -478,11 +556,14 @@ void BotManager::updateBot(Level& level, SimulatedPlayer& sim, State& bot, RoomS
         stopAim(sim, bot);
     }
     if (effects.blind) {
+        bot.alertSource.reset();
+        bot.alertUntil = 0;
         if (tick >= bot.nextMoveTick) advanceTravel(sim, bot, tick);
         return;
     }
 
     auto const eye = sim.getEyePos();
+    auto const view = actorAim(sim);
     float const sightSq = bot.tuning.sightDistance * bot.tuning.sightDistance;
     auto eligible = [&](EntityKey const& key) -> Player* {
         if (key == bot.key) return nullptr;
@@ -501,6 +582,9 @@ void BotManager::updateBot(Level& level, SimulatedPlayer& sim, State& bot, RoomS
             if (!opposing(bot.info.team, team)) return;
             auto* player = eligible(key);
             if (!player) return;
+            auto const point = aimPoint(*player, bot.tuning.aimHeightFraction);
+            auto const targetAngles = anglesTo(eye, point);
+            if (!bot_aim::inViewCone(view, targetAngles, bot.aim)) return;
             float const distance = sim.distanceToSqr(*player);
             std::size_t at = 0;
             while (at < used && ranked[at].distance <= distance) ++at;
@@ -531,21 +615,95 @@ void BotManager::updateBot(Level& level, SimulatedPlayer& sim, State& bot, RoomS
             bot.nextSenseTick = tick + 1;
         }
         if (bot.target != visible) {
+            bot.triggerAim.reset();
             bot.target = visible;
             bot.acquiredTick = tick;
             bot.reactionTicks = msToTicks(std::uniform_int_distribution<int>{bot.tuning.reactionMinMs, bot.tuning.reactionMaxMs}(mRandom));
             bot.shotsInBurst = 0;
             bot.nextMoveTick = tick;
+            if (visible) {
+                bot.alertSource.reset();
+                bot.alertUntil = 0;
+            }
         }
     }
 
     auto* target = bot.target ? eligible(*bot.target) : nullptr;
+    // A target can cross behind us between perception scans. Drop the lock
+    // immediately so reacquisition must pass the view and reaction gates again.
+    if (target && !bot_aim::inViewCone(view, anglesTo(eye, aimPoint(*target, bot.tuning.aimHeightFraction)), bot.aim))
+        target = nullptr;
     if (!target) bot.target.reset();
     float const rangeSq = bot.effectiveRange * bot.effectiveRange;
     bool const inRange = target && sim.distanceToSqr(*target) <= rangeSq;
     // Route decisions are independent from the view direction. Seeing a player
     // at the edge of the spawn area must not cancel a route out of the base.
     if (tick >= bot.nextMoveTick) advanceTravel(sim, bot, tick);
+
+    // A hit reports where to look, never whom to shoot. The normal FOV scan above
+    // must still see the attacker and complete the existing reaction delay.
+    auto clearAlert = [&] {
+        bot.alertSource.reset();
+        bot.alertUntil = 0;
+    };
+    auto* alert = [&]() -> Player* {
+        if (!bot.alertSource) return nullptr;
+        if (tick >= bot.alertUntil) {
+            clearAlert();
+            return nullptr;
+        }
+        auto* player = resolvePlayer(level, *bot.alertSource);
+        if (!player || !player->isAlive() || !player->isInWorld() || !player->hasDimension() || player->isSpectator()
+            || player->getDimensionId() != sim.getDimensionId()) {
+            clearAlert();
+            return nullptr;
+        }
+        auto const key = *bot.alertSource;
+        bool hostile = std::ranges::any_of(room.liveHumans, [&](Member const& member) {
+            return member.key == key && opposing(bot.info.team, member.team);
+        });
+        if (!hostile) {
+            hostile = std::ranges::any_of(room.bots, [&](std::string const& uuid) {
+                auto const& peer = mBots.at(uuid).state;
+                return peer.enabled && peer.key == key && opposing(bot.info.team, peer.info.team);
+            });
+        }
+        if (!hostile) {
+            clearAlert();
+            return nullptr;
+        }
+        return player;
+    }();
+
+    auto actual = actorAim(sim);
+    std::optional<Vec3> focusPoint;
+    bool alertOnly = false;
+    if (target && inRange) focusPoint = aimPoint(*target, bot.tuning.aimHeightFraction);
+    else if (alert) {
+        focusPoint = aimPoint(*alert, bot.tuning.aimHeightFraction);
+        alertOnly = true;
+    }
+    bot_aim::Angles desired{};
+    if (focusPoint) {
+        desired = anglesTo(eye, *focusPoint);
+        if (bot_aim::finite(view) && bot_aim::finite(actual) && bot_aim::finite(desired)) {
+            auto const next = bot_aim::turnToward(view, desired, bot.aim, static_cast<float>(elapsedTicks));
+            bot.focusAim = next;
+            if (std::abs(bot_aim::wrapDegrees(actual.yaw - next.yaw)) > kAimMoveEpsilonDeg
+                || std::abs(actual.pitch - next.pitch) > kAimMoveEpsilonDeg) {
+                // The BDS LookAt intent may take effect on a later tick. Send a
+                // rate-limited direction, never the target's final coordinates.
+                auto const f = bot_aim::forward(next);
+                sim.simulateLookAt(Vec3{eye.x + 16.f * f.x, eye.y + 16.f * f.y, eye.z + 16.f * f.z});
+                sim.simulateSetBodyRotation(next.yaw);
+                // On BDS 1.26.60 body rotation alone leaves getRotation().x at
+                // zero, even when the look intent points up or down. Publish
+                // only this tick's bounded step, still checking the pre-turn
+                // view below before permitting a shot.
+                sim.mBuiltInComponents->mActorRotationComponent->mRot->x = next.pitch;
+            }
+        }
+    }
 
     auto const& held = sim.getSelectedItem();
     if (!TaczGateway::isGunItem(held) || TaczGateway::botIsReloading(sim)) {
@@ -559,28 +717,49 @@ void BotManager::updateBot(Level& level, SimulatedPlayer& sim, State& bot, RoomS
         TaczGateway::botReload(sim);
         if (TaczGateway::botIsReloading(sim)) return;
     }
+
+    if (!target || !inRange) {
+        stopAim(sim, bot);
+        if (alertOnly && bot_aim::canFireAt(actual, desired, bot.aim)) {
+            clearAlert();
+            bot.nextSenseTick = 0;
+        }
+        return;
+    }
     // A zero magazine may still have a chambered shot, or be an inventory-fed gun.
     // Let the gateway decide whether the shot can fire rather than starving those guns.
-    if (!inRange || !effects.readyToShoot(tick, bot.acquiredTick, bot.reactionTicks)) {
+    if (!effects.readyToShoot(tick, bot.acquiredTick, bot.reactionTicks)) {
+        stopAim(sim, bot);
+        return;
+    }
+    // A turn queued this update cannot authorize a shot toward a newly
+    // acquired angle. Require alignment before the turn and again at trigger.
+    if (!bot_aim::canFireAt(view, desired, bot.aim) || !bot_aim::canFireAt(actorAim(sim), desired, bot.aim)) {
         stopAim(sim, bot);
         return;
     }
     if (tick < bot.nextShotTick || TaczGateway::botShootCooldownMs(sim) > 0 || rays == 0) return;
 
     auto const point = aimPoint(*target, bot.tuning.aimHeightFraction);
+    desired = anglesTo(eye, point);
     if (throws::visibilityObscured(sim, *target) || !clearShot(sim, eye, point, rays)) {
         bot.target.reset();
         bot.nextSenseTick = tick + 1;
         stopAim(sim, bot);
         return;
     }
-    sim.simulateLookAt(point);
-    auto const delta = point - eye;
-    float constexpr deg = 180.0f / std::numbers::pi_v<float>;
+    actual = actorAim(sim);
+    if (!bot_aim::inViewCone(actual, desired, bot.aim) || !bot_aim::canFireAt(actual, desired, bot.aim)) {
+        stopAim(sim, bot);
+        return;
+    }
     auto const spread = bot.tuning.spreadDeg + effects.extraSpread;
     std::uniform_real_distribution<float> scatter{-spread, spread};
-    float const pitch = std::clamp(-std::atan2(delta.y, std::hypot(delta.x, delta.z)) * deg + scatter(mRandom), -90.0f, 90.0f);
-    float const yaw = std::remainder(std::atan2(-delta.x, delta.z) * deg + scatter(mRandom), 360.0f);
+    auto const shot = bot_aim::addScatter(actual, scatter(mRandom), scatter(mRandom));
+    if (!bot_aim::finite(shot)) {
+        stopAim(sim, bot);
+        return;
+    }
     if (!std::exchange(bot.aiming, true)) TaczGateway::botAim(sim, true);
     // Publish next cadence before shooting: TaCZ can synchronously call combat handlers.
     bot.nextShotTick = tick + msToTicks(bot.tuning.shotIntervalMs);
@@ -595,7 +774,13 @@ void BotManager::updateBot(Level& level, SimulatedPlayer& sim, State& bot, RoomS
         stopAim(sim, bot);
         return;
     }
-    if (!TaczGateway::botShoot(sim, pitch, yaw)) {
+    bot.triggerAim = actual;
+    bool const fired = [&] {
+        auto const previous = std::exchange(mTriggering, key);
+        auto const restore = gsl::finally([&] { mTriggering = previous; });
+        return TaczGateway::botShoot(sim, shot.pitch, shot.yaw);
+    }();
+    if (!fired) {
         // A synchronous handler may have removed the shooter, changed its life
         // or latched a new flash. A refused trigger cannot release old rounds.
         auto* current = resolveBot(level, key);
@@ -604,6 +789,7 @@ void BotManager::updateBot(Level& level, SimulatedPlayer& sim, State& bot, RoomS
         if (it == mBots.end()) return;
         auto& state = it->second.state;
         if (state.key != key || state.spawnedAt != life || !state.enabled || state.flash.blocksRounds()) return;
+        state.triggerAim.reset();
         auto const activeRoom = mRooms.find(state.roomId);
         if (activeRoom == mRooms.end() || !activeRoom->second.combatEnabled) return;
         if (reopening) state.flash.restoreAfterRefusal();
@@ -717,7 +903,8 @@ void BotManager::tick(Level& level, std::uint64_t serverTick) {
     nav.tick(level, serverTick, cfg.budgetMs);
     // Independent room and actor cursors; sleeping actors spend no update quota.
     auto const limit = load == bot_policy::Load::Normal ? kMaxUpdatesPerTick : load == bot_policy::Load::Busy ? 20 : 12;
-    int updates = 0, rays = kMaxRaysPerTick;
+    int updates = 0;
+    mRemainingRays = kMaxRaysPerTick;
     for (auto scan = mBots.size(); scan && updates < limit && !mSchedule.empty(); --scan) {
         if (updates && std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(cfg.budgetMs)) break;
         auto const uuid = mSchedule.next();
@@ -735,7 +922,7 @@ void BotManager::tick(Level& level, std::uint64_t serverTick) {
         }
         state.nextUpdate = serverTick + bot_policy::interval(nearest, load);
         ++updates;
-        updateBot(level, *sim, state, room, serverTick, rays);
+        updateBot(level, *sim, state, room, serverTick, mRemainingRays);
     }
     serviceLifecycle(level, serverTick);
     double const ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -760,6 +947,7 @@ nlohmann::json BotManager::snapshot(Level& level) const {
     out["nativeResolutionFailures"] = stats.nativeResolutionFailures;
     auto const notices = botnotice::status();
     out["announcementFilter"] = notices.packetHooksInstalled;
+    out["serverListFilter"] = notices.announcementHooksInstalled;
     out["consoleFilter"] = notices.consoleFilterActive;
     out["pathWaitMs"] = stats.pathWaitCount ? static_cast<double>(stats.pathWaitTotalMs) / stats.pathWaitCount : 0.0;
     out["pathWaitPeakMs"] = stats.pathWaitMaxMs;
@@ -791,7 +979,19 @@ nlohmann::json BotManager::snapshot(Level& level) const {
     return out;
 }
 
-bool BotManager::shouldBlockFlashRound(Player& shooter) {
+void BotManager::notifyBotDamaged(Player const& victim, Actor const* attacker) {
+    if (!attacker || attacker == &victim) return;
+    auto const it = mBots.find(victim.getUuid().asString());
+    if (it == mBots.end()) return;
+    auto& bot = it->second.state;
+    if (!bot.enabled || bot.key != keyOf(victim)) return;
+    // Damage only supplies a turn cue. Acquisition still needs the normal view cone,
+    // visibility checks and configured reaction delay.
+    bot.alertSource = keyOf(*attacker);
+    bot.alertUntil = mLastTick.value_or(0) + msToTicks(static_cast<int>(kAlertDurationMs));
+}
+
+bool BotManager::shouldBlockRound(Player& shooter) {
     if (!shooter.isSimulatedPlayer()) return false;
     auto const it = mBots.find(shooter.getUuid().asString());
     if (it == mBots.end()) return false;
@@ -808,9 +1008,30 @@ bool BotManager::shouldBlockFlashRound(Player& shooter) {
     // trigger. Only the scheduler needs further BT samples while locked.
     if (bot.flash.blocksRounds()) return true;
     auto const flash = throws::visualFlash(shooter);
-    if (flash.status != throws::FlashStatus::Sampled) return false;
-    auto const remaining = static_cast<std::uint64_t>(flash.holdRemaining) + flash.recoverRemaining;
-    return bot.flash.shouldBlockRound(flash.intensity, remaining);
+    if (flash.status == throws::FlashStatus::Sampled) {
+        auto const remaining = static_cast<std::uint64_t>(flash.holdRemaining) + flash.recoverRemaining;
+        if (bot.flash.shouldBlockRound(flash.intensity, remaining)) return true;
+    }
+
+    // The event is per round, including delayed rounds. Losing alignment
+    // cancels the rest of the burst until a fresh BO trigger is accepted.
+    auto const permitted = [&] {
+        if (!bot.triggerAim || !bot.target) return false;
+        auto* target = resolvePlayer(shooter.getLevel(), *bot.target);
+        if (!target || !target->isInWorld() || !target->isAlive() || !target->hasDimension() || target->isSpectator()
+            || target->getDimensionId() != shooter.getDimensionId()
+            || shooter.distanceToSqr(*target) > bot.effectiveRange * bot.effectiveRange) return false;
+        auto const eye = shooter.getEyePos();
+        auto const point = aimPoint(*target, bot.tuning.aimHeightFraction);
+        if (!bot_aim::roundAligned(*bot.triggerAim, actorAim(shooter), anglesTo(eye, point), bot.aim)) return false;
+        // Synchronous fire just passed the visibility ray in updateBot.
+        // Later rounds share the same hard ray budget as the scheduler.
+        if (mTriggering == bot.key) return true;
+        auto* sim = SimulatedPlayer::tryGetFromEntity(shooter.getEntityContext(), false);
+        return sim && !throws::visibilityObscured(shooter, *target) && clearShot(*sim, eye, point, mRemainingRays);
+    }();
+    if (!permitted) bot.triggerAim.reset();
+    return !permitted;
 }
 
 bool BotManager::isBot(Actor const& actor) const {

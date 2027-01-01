@@ -262,14 +262,15 @@ void ClientUiHost::Impl::roomLobby(UiRenderer& r, Rect a, ClientSnapshot const& 
                 int const cap = integer(v, "maxPlayers", 16);
                 auto const lockLabel = locked ? std::string("密码房") : str(v,"mode") == "ffa" ?
                     std::string("混战") : std::format("{}v{}",cap/2,cap/2);
-                auto const roster = std::format("{}  {}/{} 人", lockLabel, integer(v, "playerCount"), integer(v, "maxPlayers", 16));
+                auto const humans = integer(v, "playerCount"), bots = integer(v, "botCount");
+                auto const roster = std::format("{}  玩家 {}/{}", lockLabel, humans, cap);
                 auto const rosterWidth = b.w - stateW - pad - 1.f;
                 auto const iconW = !locked || b.w < 183.f ? 0.f : 10.f;
                 if (iconW > 0.f)
                     r.icon({b.x + stateW, bottom + 1.f, iconW, 10.f}, "ui_lock.png", White, "", true);
                 r.text({b.x + stateW + iconW, bottom, rosterWidth - iconW, 13.f}, roster, White, .86f, Align::Right);
-                if (hover && roomName != map)
-                    r.offerTooltip(b, roomName);
+                if (hover) r.offerTooltip(b, std::format("{} · 玩家 {}/{} · {} {} · 观战 {}", roomName, humans, cap,
+                    boolean(v,"plannedBots") ? "预计 Bot" : "Bot", bots, integer(v,"spectatorCount")));
             });
         }
     });
@@ -357,9 +358,9 @@ void ClientUiHost::Impl::drawRoomDetails(UiRenderer& r, ClientSnapshot const& s)
     fact(0, "房间码", code.empty() ? "未同步" : code);
     fact(1, "模式", modeLabel(str(v, "mode", "tdm")));
     auto const bots = integer(v, "botCount");
-    fact(2, "人数", bots > 0 ? std::format("{}/{} 人 +{} 机器人", players, maxPlayers, bots) :
-                               std::format("{}/{} 人", players, maxPlayers));
-    fact(3, "加入条件", locked ? "需要密码" : "免密码");
+    fact(2, "玩家", std::format("{}/{} · {}", players, maxPlayers, locked ? "需密码" : "免密码"));
+    fact(3, boolean(v,"plannedBots") ? "预计 Bot" : "Bot",
+         std::format("{} · 观战 {}", bots, integer(v,"spectatorCount")));
     auto const descriptionY = wide ? std::max(detailY + 90.f, top + imageH + 4.f) : detailY + 89.f;
     playMapDescription(r, {x + pad, descriptionY, w - 2.f * pad, foot - descriptionY - 5.f}, presentation);
     r.fill({x + 1.f, foot - 4.f, w - 2.f, 1.f}, Line);
